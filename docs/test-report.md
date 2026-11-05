@@ -190,3 +190,49 @@ Git PNG по-прежнему неприменим: репозиторий Git �
 распознал. Runner исправлен на проверку /proc/self/mountinfo, свой mount снят
 обычным unmount с сохранением native. RecoveryRequired не очищается автоматически.
 Два старых Docker inspection mounts вне trial оставлены без изменений.
+
+## Подготовка Backend — проверка 05.11.2026
+
+Реализованы JSON diagnostics/trace, durable grant.create/result, идемпотентный
+Storage renew, scoped grant.lease, Node session.lease_update и GET /v1/inventory.
+Контракт: [backend-preparation.md](backend-preparation.md).
+
+Локально: Storage 33 tests, Node 43 tests с -W error::ResourceWarning — PASS.
+FakeControl/runtime проверки не являются испытаниями OpenZFS/Docker/FUSE.
+Покрыты concurrency/retry/conflicting payload, потерянный/игнорируемый ответ,
+отказ транзакции, реальный выход subprocess до/после SQLite COMMIT, restart
+с fencing старого результата, expiry/revoke, задержанный lease response,
+wall-clock rollback и monotonic expiry, Pending/OutcomeUnknown, сохранение
+staging, отсутствие секретов в diagnostics и авторизация inventory handler.
+Clock jumps и crash boundaries моделировались локально; часы VM не менялись.
+
+На VM обновлены Storage API/executor и основной Docker Node 9443; код клиента
+на worker и административный runner также обновлены. Предыдущий код сохранён
+в /opt/*-before-backend-preparation-20261105. Конфиги/credentials не переносились.
+Podman trial 9444 не обновлялся; его новые RPC этим отчётом не подтверждаются.
+
+На настоящих mTLS/Docker/FUSE/ZFS выполнен tests.smoke_vm --backend-preparation:
+два epoch, native JSONL/SQLite, grant retry/lookup, renew/update и повтор ACK,
+inventory, turn/quiesce/checkpoint/durable ACK/finish/revoke и restore в новом
+контейнере. Первый запуск сразу после start службы получил ConnectionRefused
+до окончания reconciliation; повтор после готовности прошёл. Ошибка не трактовалась
+как результат mutation и не создала fixture.
+
+Отдельный tests.lease_vm: после согласованного renewal контейнер пережил исходный
+TTL и штатно сохранился; Storage-only renew не обошёл исходный Node deadline;
+revoke между renew/update привёл к RecoveryRequired и writers_stopped=true.
+Все grants тестов отозваны. Новые и прежние проекты/аварийные staging сохранены.
+Fixture коротких TTL: lease-test-8bd80f982784; recovery sessions:
+13d7a3cd-4d96-4524-9510-8230b039be57 и 04a1a434-15f3-407b-9583-297f4672076f.
+Примеры успешных lifecycle fixtures: node-test-f2eca4641d23,
+node-test-314d62635a10. Повтор runner создаёт собственную новую fixture.
+
+Не проверялись в этом этапе: SIGKILL служб на VM с активным новым grant,
+реальное изменение часов VM, физическая потеря питания/диска, HA и load tests.
+Исторические отказные испытания ниже/выше относятся к прежнему контракту и не
+подменяют новые проверки. Потеря ответа моделируется retry после игнорирования
+результата, а не перехватом и обрывом TCP ACK на стенде.
+
+Same-container resume, реальные harness и интерактивный writer barrier,
+recovery-import, production credential protection/retention, Backend DB/locks
+и scheduler остаются открытыми. Commit/push не выполнялись.

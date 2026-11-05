@@ -6,6 +6,7 @@ import os
 import time
 from pathlib import Path
 
+from .diagnostics import context
 from .errors import require
 from .registry import atomic_json
 from .validation import relative
@@ -24,8 +25,11 @@ class Storage:
         import json
         secret = json.loads((root / "mount.json").read_text())
         require(secret["grant_id"] == record["grant_id"], "GrantMismatch")
-        return self.client_type(**{k: v for k, v in secret.items()
+        client = self.client_type(**{k: v for k, v in secret.items()
                                    if k != "grant_id"})
+        client.trace_id = context.get().get("trace_id")
+        client.rpc_operation_id = context.get().get("operation_id")
+        return client
 
     def authorize(self, record, root, grant):
         """Сохранить только Node credentials и проверить scoped grant."""
@@ -39,6 +43,10 @@ class Storage:
         """Проверять доступ на Storage перед допуском новых writers."""
         return self.client(record, root).call(
             "workspace.stat", grant_id=record["grant_id"], path="")
+
+    def lease(self, record, root):
+        """Read Storage-authoritative lease with scoped Node credentials."""
+        return self.client(record, root).call("grant.lease", grant_id=record["grant_id"])
 
     def projection(self, record, root):
         """Разделить pinned .agents config и utilities, проверить hashes."""

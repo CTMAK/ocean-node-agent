@@ -16,6 +16,7 @@ FIELDS = {
     "session.checkpoint": set(),
     "session.finish": {"generation"},
     "session.status": set(),
+    "session.lease_update": set(),
 }
 
 
@@ -44,13 +45,15 @@ def relative(value):
 def envelope(request, node_id):
     """Связать каждую команду с узлом, сессией, grant и epoch."""
     require(isinstance(request, dict), "InvalidRequest", 400)
-    require(set(request) == {
+    require(set(request) - {"trace_id"} == {
         "version", "operation_id", "operation", "node_id", "session_id",
         "grant_id", "epoch", "data",
     }, "InvalidEnvelope", 400)
     require(type(request["version"]) is int and request["version"] == 1,
             "UnsupportedVersion", 400)
     require(request["node_id"] == node_id, "WrongNode", 403)
+    if "trace_id" in request:
+        uuid_text(request["trace_id"])
     uuid_text(request["operation_id"])
     uuid_text(request["session_id"])
     require(isinstance(request["epoch"], int)

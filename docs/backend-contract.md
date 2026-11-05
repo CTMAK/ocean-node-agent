@@ -7,7 +7,8 @@
 
 ## Формат запроса
 
-Все поля обязательны; лишние поля отклоняются. Host paths, image, shell,
+Показанные поля обязательны; дополнительно допускается trace_id (UUID).
+Остальные лишние поля отклоняются. Host paths, image, shell,
 Docker options, mounts и networking не принимаются из API.
 
 ```json
@@ -40,6 +41,7 @@ Body ≤64 KiB; chunked transfer не поддерживается. Контра
 | session.quiesce | {} | Running/Prepared/Quiesced; stop cgroup → Quiesced |
 | session.checkpoint | {} | Quiesced/SaveFailed; immutable generation → Saved |
 | session.finish | generation | Saved/Cleaning + durable ACK; cleanup → Finished |
+| session.lease_update | {} | Prepared/Running/Quiesced, живой lease; scoped Storage confirmation |
 | session.status | {} | Точное session/grant/epoch; текущий статус |
 
 `prepare.grant` — **точный** ответ существующего Storage `grant.create`:
@@ -48,11 +50,10 @@ Body ≤64 KiB; chunked transfer не поддерживается. Контра
 должен совпасть с созданным в Storage. `text` — UTF-8 строка 1..4096 байт.
 Image и команда test-v1 закреплены администратором; registry хранит native ID.
 
-Storage v0.1 не имеет Node endpoint для introspection session/epoch/expiry:
-эту привязку утверждает доверенный mTLS контроллер. Node сверяет envelope,
-локальную registry и scoped доступ; Storage проверяет token/CN/grant/phase.
-При restore дополнительно проверяется manifest session/epoch/native/version.
-Это граница доверия, а не криптографическая проверка содержимого grant Node.
+Первоначальный prepare сохраняет доверие к mTLS контроллеру для содержимого
+grant и проверяет scoped доступ. Для продления добавлен scoped grant.lease,
+проверяющий session/epoch/expiry непосредственно на Storage. При restore
+дополнительно проверяется manifest session/epoch/native/version.
 
 ## Порядок управления сессией
 
@@ -73,7 +74,7 @@ container cgroup по данным Docker. Событие окончания м�
 
 ## Повторы и неизвестный исход
 
-Registry SQLite WAL/FULL сохраняет hash полного envelope до side effects.
+Registry SQLite WAL/FULL сохраняет hash envelope без диагностического trace_id до side effects.
 Тот же operation ID и payload возвращают исходный сохранённый ответ; другой
 payload с тем же ID → `OperationConflict`. Ответ повторной команды исторический;
 текущий статус нужно читать через session.status с новым ID.
@@ -108,7 +109,8 @@ state и reauthorize in-place **Planned**: API намеренно не разр�
 такую сессию. Нужны операторская сверка и новый server-fenced grant; процедура
 описана в [эксплуатации](operations.md). Нормальное restore Finished сессии под
 новым epoch реализовано. Heartbeat не освобождает Directory Lock. Продление
-lease через Node API пока отсутствует: для лаборатории TTL до 3600 секунд.
+lease реализовано через session.lease_update со scoped подтверждением Storage;
+см. [подготовительный контракт](backend-preparation.md). TTL до 3600 секунд.
 
 
 ## Rootless trial
@@ -116,3 +118,8 @@ lease через Node API пока отсутствует: для лаборат
 На 9444 доступен тот же контракт через отдельный Podman trial. Runtime нельзя
 выбирать полем клиентского запроса; он закреплён точкой запуска службы. Основной
 9443 остаётся Docker. Подробности и границы — [Podman trial](podman-trial.md).
+
+## Дополнение 05.11.2026
+
+Реализованы необязательный trace_id, session.lease_update и авторизованный
+GET /v1/inventory. Поля, ошибки и recovery: [подготовительный контракт](backend-preparation.md).

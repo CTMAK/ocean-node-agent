@@ -165,7 +165,8 @@ Node не получает постоянный Backend Storage certificate.
 
 Grant связан с project/directory, session UUID, Node certificate CN, epoch,
 сроком и writer phase. Storage возвращает grant_id/token/epoch/expires_at/generation;
-в БД token хранится как hash. Token передаётся только доверенному Node по mTLS,
+таблица grants хранит hash, приватный grant_operations — временно recoverable
+результат для Backend retry. Token передаётся только доверенному Node по mTLS,
 в scoped RPC идёт как Bearer token. Контейнер его не получает.
 
 Epoch назначает Storage: первый запуск 1, следующий grant той же сессии — +1.
@@ -268,12 +269,10 @@ Scheduler для расписаний пользовательских зада�
 limits и scheduler ещё не выбраны. Рекомендация для начала — сравнивать доли
 зарезервированных CPU/RAM относительно capacity, учитывать лимит staging disk.
 
-Node сейчас даёт status **известной сессии** и локальный ready. Общего inventory,
-capacity API, heartbeat отправителя и агрегатного admission API пока нет.
-Предлагаемые дополнения Node, **Планируется**: GET /v1/capabilities (engine/harness
-и совместимые Storage), GET /v1/resources (capacity/usage/staging disk),
-GET /v1/sessions (собственный inventory). Их имена и формат ещё не реализованы.
-Backend получает эти сведения через сервисный API, без Docker/Podman socket.
+Node предоставляет status известной сессии, ready и авторизованный
+GET /v1/inventory со своими сессиями, capabilities и статической capacity.
+Heartbeat enrollment и агрегатная телеметрия staging disk остаются Planned.
+Backend получает сведения через сервисный API, без Docker/Podman socket.
 
 ### 5.4. Текущая совместимость Storage ↔ worker
 
@@ -309,9 +308,10 @@ Prepare не принимает storage_id/URL. Поэтому реестр Back
 | file.list/read/stat | project_id, path | Реализовать File API Backend |
 | file.write | project_id, path, content base64, expected_revision | CAS запись: null для нового файла, иначе SHA-256 текущего содержимого |
 | file.mkdir/remove/rename/chmod/utimens | project_id, path и поля конкретной операции | Разрешённые файловые изменения с проверкой phase/topology/revision |
-| grant.create | project_id, directory, session_id, node_cn; для новой session native_session_id, agent_type, harness_version; optional config_paths, ttl_seconds | Directory scope и доступ выбранному Node |
+| grant.create | project_id, directory, session_id, node_cn; для новой session native_session_id, agent_type, harness_version; optional config_paths, ttl_seconds, operation_id | Directory scope и доступ выбранному Node |
 | grant.phase | grant_id, phase=browser/agent | Передать право записи после соответствующего barrier |
-| grant.renew | grant_id, ttl_seconds | Продлить Storage TTL; одного этого вызова для продления Node недостаточно |
+| grant.result | operation_id | Результат create для доверенного Backend |
+| grant.renew | grant_id, ttl_seconds; для retry operation_id/session_id/epoch | Продлить Storage TTL; одного этого вызова для продления Node недостаточно |
 | grant.revoke | grant_id | Получить fenced=true от Storage |
 | project.delete/undelete/purge | project_id; для purge confirmation=project_id | Отдельный административный lifecycle проекта |
 | snapshot.create/clone/delete | project_id, snapshot_id и поля операции | Снимки и recovery clone, не обычный checkpoint harness |
@@ -357,6 +357,7 @@ Host paths, engine/image, Docker/Podman flags и произвольные shell-
 |---|---|---|
 | session.prepare | grant, restore, native_session_id | Новая либо Finished local session; новый epoch при повторном запуске |
 | session.start | {} | Только Prepared |
+| session.lease_update | {} | Scoped подтверждение Storage, прежний lease ещё жив |
 | session.status | {} | Совпадают session/grant/epoch; возвращается текущая запись |
 | session.turn | text | Только Running, сейчас fixed test-v1, текст 1..4096 UTF-8 байт |
 | session.quiesce | {} | Running/Prepared/Quiesced; остановить весь контейнер и проверить writers |
@@ -458,40 +459,35 @@ Storage/Node RPC на настоящем стенде.
 | Storage restart | Старые grants отозваны; требуется согласованная reauthorization/recovery |
 | Worker потерян | Сначала fence старого writer, затем оценить доступность native/последнего checkpoint; не скрывать потерю хвоста |
 
-Node journal хранит fingerprint полного envelope и Pending/Done. Идентичный
+Node journal хранит fingerprint envelope без диагностического trace_id и Pending/Done. Идентичный
 повтор возвращает **исторический ответ** операции: актуальность текущей сессии
 проверяется status. status не журналируется как mutation.
 
-У Storage нет общего operation_id journal для всех RPC. project.create имеет
-свою идемпотентность по ID/параметрам; checkpoint.commit — generation/CAS.
-**grant.create нельзя автоматически повторять как идемпотентную команду:** при
-потерянном ответе первый grant мог быть выдан, а token не получен клиентом.
-Сейчас нет полноценного административного operation-status/grant lookup API
-для такого исхода. Backend должен удержать reservation/lock и перейти в recovery;
-добавление lookup/idempotency — **Планируется**, а не причина перезапускать весь
-Storage и отзывать чужие grants.
+У Storage нет общего journal для всех RPC. Добавлены устойчивые grant.create
+с data.operation_id и Backend-only grant.result; grant.renew имеет собственный
+журнал повторов. Legacy вызовы без ID не становятся идемпотентными.
 
-grant.renew на Storage обновляет Storage TTL. **Node об этом не узнает:** его
-локальный monotonic deadline задаётся в prepare, lease-update API нет. Поэтому
-бесконечная сессия через один grant.renew сейчас не поддерживается. До добавления
-согласованного lease update (**Планируется**) нужны ограниченные сессии и
-нормальный save/finish/revoke/regrant до исходного срока. Heartbeat не равен renew.
+Согласованный renewal реализован как grant.renew → session.lease_update.
+Node проверяет scoped grant.lease на Storage и не принимает срок от controller.
+GET /v1/inventory авторизован тем же Backend CN. Ошибки, retries, token storage,
+trace и crash/restart: [подготовительный контракт](backend-preparation.md).
 
 ## 11. Что ещё требуется до полноценного Backend
 
 1. **Планируется:** Backend DB, права, locks, устойчивые operation intents,
    реестр серверов и атомарные worker reservations.
-2. **Планируется:** авторизованный inventory/capacity/heartbeat Node API вместо
-   предположения о нагрузке по одному ready или прямого чтения Docker.
-3. **Планируется:** операция согласованного lease renewal Node+Storage и lookup
-   неизвестных grant.create исходов/Storage operation IDs.
+2. **Реализовано:** авторизованный inventory и статическая capacity; heartbeat
+   enrollment и scheduler остаются Planned.
+3. **Реализовано:** согласованный lease update и lookup/idempotency grant.create;
+   общий Storage operation journal не добавлен.
 4. **Планируется:** настоящий harness adapter с проверенным writer barrier и
    supported resume после quiesce либо явными короткими execution epochs.
 5. **Планируется:** перевод основного runtime на rootless Podman, одна активная
    authority/отдельные identities для runtime и надёжная процедура recovery-import.
 6. **Планируется:** многосерверная Storage routing policy в Node, если одного
    configured Storage на worker станет недостаточно.
-7. **Планируется:** безопасные structured logs и аудит без secrets/file contents.
+7. **Реализовано:** безопасные JSON diagnostics; отдельный production audit
+   и retention policy остаются последующей эксплуатационной работой.
 
 Установленные ограничения не скрываются будущей архитектурой: FUSE whole-file
 buffers, 16 MiB/file/checkpoint, POSIX subset без links, неполный dirty-cache

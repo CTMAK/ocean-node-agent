@@ -9,6 +9,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .diagnostics import configure, emit
 from .errors import AgentError, require
 from .registry import Registry
 from .runtime import Runtime
@@ -28,9 +29,10 @@ def common_name(certificate):
 def load_config(path):
     """Fail closed, если Node настроен на административный Storage cert."""
     config = json.loads(Path(path).read_text())
-    require(set(config) == {"node_id", "listen", "port", "state_root", "image",
+    require(set(config) - {"max_sessions"} == {"node_id", "listen", "port", "state_root", "image",
                             "tls", "backend_cn", "storage"},
             "InvalidConfig", 400)
+    require(type(config.get("max_sessions", 1)) is int and 1 <= config.get("max_sessions", 1) <= 1024, "InvalidCapacity", 400)
     require(config["node_id"].startswith("ocean-node-"), "InvalidNode", 400)
     require(set(config["storage"]) == {"url", "ca", "cert", "key"},
             "InvalidStorageConfig", 400)
@@ -70,6 +72,8 @@ def handler_type(service, backend_cn):
                 self.authorized()
                 if self.path == "/v1/live":
                     self.reply(200, {"result": {"version": "0.1.0"}})
+                elif self.path == "/v1/inventory":
+                    self.reply(200, {"result": service.inventory()})
                 elif self.path == "/v1/ready":
                     self.reply(200, {"result": service.ready()})
                 else:
@@ -111,6 +115,9 @@ class Server(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(16)
         self.context = context
         super().__init__(address, handler)
+
+    def handle_error(self, request, client_address):
+        emit("transport.failed", level="ERROR", code="TransportError", outcome_known=False)
 
     def get_request(self):
         """TLS handshake с timeout; raw listener не блокируется навсегда."""
@@ -154,6 +161,7 @@ def main():
 
 def serve(config, runtime):
     """Запустить общий lifecycle/API с выбранным административно runtime."""
+    configure()
     registry = Registry(config["state_root"])
     service = Service(
         config, registry, Storage(config["storage"]), runtime,
@@ -174,6 +182,7 @@ def serve(config, runtime):
             try:
                 service.expire_writers()
             except Exception:
+                emit("monitor.failed", level="ERROR", code="MonitorFailed", repeat="monitor")
                 service.reconciled = False
 
     def resource_monitor():
@@ -186,6 +195,7 @@ def serve(config, runtime):
                     finally:
                         service.lock.release()
             except Exception:
+                emit("monitor.failed", level="ERROR", code="MonitorFailed", repeat="monitor")
                 service.reconciled = False
 
     threading.Thread(target=lease_monitor, daemon=True).start()

@@ -22,12 +22,14 @@ def main():
     parser.add_argument("--storage-config", required=True)
     parser.add_argument("--controller-config", required=True)
     parser.add_argument("--node-id", default="ocean-node-test")
+    parser.add_argument("--backend-preparation", action="store_true")
     args = parser.parse_args()
     backend = StorageClient(**json.loads(Path(args.storage_config).read_text(
         )))
     node = NodeClient(**json.loads(Path(args.controller_config).read_text()))
     project, session = "node-test-" + uuid.uuid4().hex[:12], str(uuid.uuid4())
     checks, grant = [], None
+    trace_id = str(uuid.uuid4())
 
     def passed(name):
         checks.append(name)
@@ -35,7 +37,7 @@ def main():
 
     def envelope(operation, data=None):
         return {
-            "version": 1, "operation_id": str(uuid.uuid4()),
+            "version": 1, "trace_id": trace_id, "operation_id": str(uuid.uuid4()),
             "operation": operation, "node_id": args.node_id,
             "session_id": session, "grant_id": grant["grant_id"],
             "epoch": grant["epoch"], "data": data or {},
@@ -64,20 +66,40 @@ def main():
                          content=base64.b64encode(content).decode(),
                          expected_revision=None)
         for iteration in range(2):
-            grant = backend.call(
-                "grant.create", project_id=project, directory="Backend/API",
+            grant_data = dict(project_id=project, directory="Backend/API",
                 session_id=session, node_cn=args.node_id,
                 native_session_id="node-test-native", agent_type="ocean-test",
                 harness_version="test-v1", ttl_seconds=600,
                 config_paths=[".agents/shared/instructions.md",
                               ".agents/utilities/probe.txt"],
             )
+            if args.backend_preparation:
+                grant_data["operation_id"] = str(uuid.uuid4())
+            grant = backend.call("grant.create", trace_id=trace_id, **grant_data)
+            if args.backend_preparation:
+                assert backend.call("grant.create", trace_id=trace_id, **grant_data) == grant
+                assert backend.call("grant.result", operation_id=grant_data["operation_id"]) == grant
+                passed("grant create lost-response retry and trusted result lookup")
             result = call("session.prepare", {
                 "grant": grant, "restore": iteration > 0,
                 "native_session_id": "node-test-native",
             })
             assert result["state"] == "Prepared"
             assert call("session.start")["state"] == "Running"
+            if args.backend_preparation:
+                renew_data = dict(operation_id=str(uuid.uuid4()), session_id=session,
+                                  grant_id=grant["grant_id"], epoch=grant["epoch"], ttl_seconds=900)
+                renewed = backend.call("grant.renew", **renew_data)
+                assert backend.call("grant.renew", **renew_data) == renewed
+                update = envelope("session.lease_update")
+                ack = node.call(update)
+                assert ack["result"]["expires_at"] == renewed["expires_at"]
+                assert node.call(update) == ack
+                inventory = node.call(path="/v1/inventory")["result"]
+                own = next(r for r in inventory["sessions"] if r["session_id"] == session)
+                assert own["epoch"] == grant["epoch"] and own["state"] == "Running"
+                assert "token" not in json.dumps(inventory)
+                passed("Storage renew + scoped Node lease update, ACK retry and inventory")
             backend.call("grant.phase", grant_id=grant["grant_id"],
                 phase="agent")
             request = envelope("session.turn",
@@ -102,6 +124,14 @@ def main():
             assert call("session.finish", {"generation": saved["generation"]})[
                 "state"] == "Finished"
             backend.call("grant.revoke", grant_id=grant["grant_id"])
+            if args.backend_preparation:
+                from ocean_zfs.errors import StorageError
+                try:
+                    backend.call("grant.result", operation_id=grant_data["operation_id"])
+                except StorageError as error:
+                    assert error.code == "GrantUnavailable"
+                else:
+                    raise AssertionError("Revoked result reissued token")
             grant = None
             passed("quiesce checkpoint durable ACK cleanup and server revoke "
                    + str(iteration))

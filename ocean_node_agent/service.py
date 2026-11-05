@@ -5,7 +5,9 @@ import shutil
 import threading
 import time
 import uuid
+from urllib.parse import urlsplit
 
+from .diagnostics import context, emit
 from . import native
 from .errors import AgentError, require
 from .registry import atomic_json
@@ -68,6 +70,7 @@ class Service:
                                   reason="RestartRequiresReauthorization")
                     self.registry.save(record)
             self.reconciled = True
+            emit("recovery.reconciled", staging_preserved=True)
 
     def ready(self):
         """Readiness локальной службы не утверждает доступность Storage."""
@@ -80,6 +83,8 @@ class Service:
 
     def fault(self, record, reason):
         """Закрыть admission, остановить writers, сохранить native и FUSE."""
+        emit("session.fault", code=reason, session_id=record["session_id"],
+             outcome_known=False, staging_preserved=self.root(record).exists())
         self.unsafe[record["session_id"]] = dict(record)
         record.update(state="RecoveryRequired", durable=False,
                       writers_stopped=False, reason=reason)
@@ -87,6 +92,7 @@ class Service:
         try:
             self.runtime.stop(record)
             record["writers_stopped"] = True
+            emit("writers.stopped", session_id=record["session_id"], writers_stopped=True)
         finally:
             self.registry.save(record)
 
@@ -108,6 +114,9 @@ class Service:
         for session, (record, deadline) in list(self.leases.items()):
             expired = time.time() >= record["expires_at"]
             if time.monotonic() >= deadline or expired:
+                emit("watchdog.expired", repeat="watchdog.expired", session_id=session,
+                     grant_id=record["grant_id"], epoch=record["epoch"],
+                     code="GrantExpired", staging_preserved=True, outcome_known=False)
                 self.runtime.stop(record)
 
     def tick(self):
@@ -127,6 +136,31 @@ class Service:
                     self.fault(record, "LeaseOrResourceLost")
 
     def handle(self, request):
+        started = time.monotonic()
+        envelope(request, self.config["node_id"])
+        token = context.set({k: request.get(k) for k in ("trace_id", "operation_id", "session_id", "grant_id", "epoch")})
+        try:
+            result = self._handle(request)
+            failed = "error" in result
+            current = self.registry.get(request["session_id"])
+            fields = {k: v for k, v in result.get("result", {}).items()
+                      if k in {"generation", "durable", "writers_stopped", "state"}}
+            emit(request["operation"], level="ERROR" if failed else "INFO",
+                 duration=time.monotonic()-started,
+                 code=result.get("error", {}).get("code", "OK"),
+                 result="error" if failed else "success",
+                 outcome_known=not failed,
+                 staging_preserved=self.root(current).exists() if failed and current else None, **fields)
+            return result
+        except Exception as error:
+            emit(request["operation"], level="ERROR", duration=time.monotonic()-started,
+                 code=error.code if isinstance(error, AgentError) else "OperationFailed",
+                 outcome_known=False, staging_preserved=None)
+            raise
+        finally:
+            context.reset(token)
+
+    def _handle(self, request):
         """Связать ID с payload; не повторять неизвестный исход."""
         envelope(request, self.config["node_id"])
         with self.lock:
@@ -137,6 +171,7 @@ class Service:
                 return {"result": self.public(record)}
             cached = self.registry.begin(request)
             if cached is not None:
+                emit("operation.retry")
                 return cached
             try:
                 result = self.dispatch(request)
@@ -164,6 +199,7 @@ class Service:
             return self.prepare(request)
         record = self.bound(request)
         handlers = {
+            "session.lease_update": self.lease_update,
             "session.start": self.start,
             "session.turn": self.turn,
             "session.quiesce": self.quiesce,
@@ -172,12 +208,67 @@ class Service:
         }
         return handlers[operation](record, request)
 
+    def inventory(self):
+        """Authenticated reconciliation snapshot, never a lock release ACK."""
+        with self.lock:
+            endpoint = urlsplit(self.config.get("storage", {}).get("url", ""))
+            storage_endpoint = (endpoint.scheme + "://" + endpoint.netloc.split("@")[-1]) if endpoint.hostname else None
+            return {"version": 1, "node_id": self.config["node_id"],
+                    "reconciled": self.reconciled, "accepting": self.accepting,
+                    "orphan_count": len(self.orphans),
+                    "sessions": [{**self.public(r), "recovery_required":
+                        r["state"] in {"RecoveryRequired", "SaveFailed"}}
+                        for r in self.registry.all()],
+                    "capabilities": {"runtime": type(self.runtime).__name__,
+                        "engine": "podman-rootless" if type(self.runtime).__name__ == "PodmanRuntime" else "docker",
+                        "harnesses": [{"agent": native.AGENT, "version": native.VERSION}],
+                        "same_container_resume": False, "lease_update": True,
+                        "storage_protocol": "ocean-zfs-rpc-v1",
+                        "storage_endpoint": storage_endpoint,
+                        "storage_identity": self.config["node_id"],
+                        "storage_compatibility": "configured_not_probed",
+                        "limits_per_session": {"cpus": 1, "memory_bytes": 268435456,
+                                               "pids": 64},
+                        "capacity": {"source": "administrative", "max_sessions":
+                                     self.config.get("max_sessions", 1)}}}
+
+    def lease_update(self, record, request):
+        require(record["state"] in {"Prepared", "Running", "Quiesced"}, "InvalidState")
+        # Both before and after network I/O: expired access cannot be revived.
+        old = self.deadlines.get(record["session_id"], 0)
+        started = time.monotonic()
+        require(started < old and time.time() < record["expires_at"], "GrantExpired")
+        try:
+            lease = self.storage.lease(record, self.root(record))
+            require(lease["session_id"] == record["session_id"] and
+                    lease["grant_id"] == record["grant_id"] and
+                    lease["epoch"] == record["epoch"], "LeaseBindingMismatch")
+            remaining = lease["remaining_seconds"]
+            require(type(remaining) in (float, int) and 0 < remaining <= 3600,
+                    "InvalidLease")
+            deadline = started + remaining
+            require(time.monotonic() < min(old, deadline) and
+                    time.time() < min(record["expires_at"], lease["expires_at"]),
+                    "GrantExpired")
+            context.set({**context.get(), "project_id": lease.get("project_id")})
+            record["expires_at"] = lease["expires_at"]
+            self.registry.save(record)
+            require(time.monotonic() < old, "GrantExpired")
+            self.deadlines[record["session_id"]] = deadline
+            self.leases[record["session_id"]] = (dict(record), deadline)
+        except Exception:
+            self.fault(record, "LeaseUpdateUnconfirmed")
+            raise
+        return {**self.public(record), "expires_at": record["expires_at"]}
+
     def prepare(self, request):
         """Сохранить intent до mount; не перезаписывать recovery staging."""
         previous = self.registry.get(request["session_id"])
         if previous:
             require(previous["state"] == "Finished", "LocalRecoveryRequired")
             require(request["epoch"] > previous["epoch"], "EpochConflict")
+        require(sum(r["state"] not in {"Finished", "RecoveryRequired"} for r in self.registry.all()) <
+                self.config.get("max_sessions", 1), "CapacityExceeded")
         data, session = request["data"], request["session_id"]
         grant = data["grant"]
         require(time.time() < grant["expires_at"] <= time.time() + 3605,
@@ -312,6 +403,7 @@ class Service:
             record.update(state="Saved", generation=result["generation"],
                           durable=True, reason=None)
             self.registry.save(record)
+            emit("checkpoint.durable_ack", generation=result["generation"], durable=True)
         except Exception:
             record.update(state="SaveFailed", durable=False,
                           reason="CheckpointUnconfirmed")

@@ -76,7 +76,7 @@ class Registry:
 
     def begin(self, request):
         """Обнаружить конфликт payload и вернуть прежний durable ответ."""
-        fingerprint = hashlib.sha256(canonical(request).encode()).hexdigest()
+        fingerprint = hashlib.sha256(canonical({k: v for k, v in request.items() if k != "trace_id"}).encode()).hexdigest()
         row = self.db.execute(
             "SELECT fingerprint,state,response FROM operations WHERE id=?",
             (request["operation_id"],),

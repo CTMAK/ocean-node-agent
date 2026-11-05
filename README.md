@@ -62,6 +62,8 @@ Runner использует SSH stdio bridge на Storage VM; постоянны
 
 ## Документация и помощь
 
+- [Подготовительный контракт Backend, grants/lease/inventory/logs](docs/backend-preparation.md).
+
 - [Архитектура и границы доверия](docs/architecture.md).
 - [Структура и развёртывание](docs/structure.md).
 - [Контракт будущего Backend](docs/backend-contract.md).
