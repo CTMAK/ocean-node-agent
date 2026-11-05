@@ -1,0 +1,44 @@
+sequenceDiagram
+    participant A as Административный клиент
+    participant Z as Ocean ZFS
+    participant S as Node Service
+    participant R as Runtime и FUSE
+    participant L as Локальный staging
+    A->>Z: grant.create scope session Node
+    Z-->>A: token epoch expiry generation
+    A->>S: prepare operation UUID and grant
+    S->>L: сохранить intent и приватный mount config
+    S->>Z: grant.config and checkpoint.restore
+    Z-->>S: закреплённые файлы и проверенное поколение
+    S->>R: существующий scoped FUSE mount
+    S-->>A: Prepared
+    A->>S: start operation UUID
+    S->>R: создать и запустить свой labelled контейнер
+    A->>Z: grant.phase agent после барьера сохранения
+    A->>S: фиксированный тестовый turn
+    S->>L: сохранить intent turn
+    S->>R: фиксированный exec fsync и закрытие
+    R->>L: JSONL и локальная SQLite транзакция
+    S->>Z: workspace.read проверить сохранённые байты
+    S-->>A: результат turn
+    A->>S: quiesce
+    S->>R: остановить всех writers и проверить
+    S-->>A: writers_stopped
+    A->>Z: grant.phase browser
+    A->>S: checkpoint
+    S->>L: SQLite Backup API и постоянный payload поколения
+    S->>Z: checkpoint.commit CAS quiesced
+    alt подтверждённый durable ACK
+        Z-->>S: generation durable true
+        S->>L: сохранить Saved
+        S-->>A: Saved generation
+        A->>S: finish того же поколения
+        S->>R: удалить свой контейнер и обычный unmount
+        S->>L: удалить staging после durable ACK
+        S-->>A: Finished
+        A->>Z: grant.revoke серверный fence
+        Z-->>A: revoke ACK
+    else ошибка или неизвестный исход ACK
+        S->>L: сохранить staging и неизменяемый checkpoint payload
+        S-->>A: SaveFailed
+    end

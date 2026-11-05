@@ -1,0 +1,344 @@
+"""Сериализованный lifecycle facade: порядок важнее оптимизации concurrency."""
+
+import json
+import shutil
+import threading
+import time
+import uuid
+
+from . import native
+from .errors import AgentError, require
+from .registry import atomic_json
+from .validation import envelope
+
+
+class Service:
+    """Координировать registry, Storage и Docker без storage authority."""
+
+    def __init__(self, config, registry, storage, runtime):
+        self.config, self.registry = config, registry
+        self.storage, self.runtime = storage, runtime
+        self.lock = threading.RLock()
+        self.deadlines = {}
+        self.leases = {}
+        self.unsafe = {}
+        self.orphans = []
+        self.reconciled = False
+        self.accepting = True
+
+    def root(self, record):
+        """Пути строятся только из валидированного UUID и integer epoch."""
+        return (self.registry.root / record["session_id"]
+                / str(record["epoch"]))
+
+    @staticmethod
+    def public(record):
+        """Исключить credentials, текст turn и host paths из статуса."""
+        return {k: record.get(k) for k in (
+            "session_id", "node_id", "grant_id", "epoch", "state",
+            "generation", "durable", "writers_stopped", "reason",
+        )}
+
+    def reconcile(self):
+        """Не возобновлять прежние grants; остановить только свои resources.
+
+        Неизвестные labelled контейнеры останавливаются, но не удаляются.
+        Старые staging/FUSE не очищаются: restart не доказывает flush.
+        """
+        with self.lock:
+            records = self.registry.all()
+            known = {self.runtime.name(r): r for r in records}
+            self.orphans = []
+            for item in self.runtime.inventory():
+                name = item["Name"].lstrip("/")
+                if name in known:
+                    self.runtime.stop(known[name])
+                else:
+                    # inventory уже ограничен устойчивыми owner/node labels.
+                    self.runtime.run([
+                        "docker", "stop", "--time", "5", item["Id"],
+                    ])
+                    self.orphans.append(item["Id"])
+            for record in records:
+                self.runtime.stop(record)
+                if record["state"] != "Finished":
+                    self.unsafe[record["session_id"]] = dict(record)
+                    record.update(state="RecoveryRequired", durable=False,
+                                  writers_stopped=True,
+                                  reason="RestartRequiresReauthorization")
+                    self.registry.save(record)
+            self.reconciled = True
+
+    def ready(self):
+        """Readiness локальной службы не утверждает доступность Storage."""
+        with self.lock:
+            require(self.accepting and self.reconciled and not self.orphans,
+                    "ReconciliationRequired", 503)
+            self.runtime.ready()
+            return {"ready": True, "node_id": self.config["node_id"],
+                    "adapter": native.VERSION}
+
+    def fault(self, record, reason):
+        """Закрыть admission, остановить writers, сохранить native и FUSE."""
+        self.unsafe[record["session_id"]] = dict(record)
+        record.update(state="RecoveryRequired", durable=False,
+                      writers_stopped=False, reason=reason)
+        self.registry.save(record)
+        try:
+            self.runtime.stop(record)
+            record["writers_stopped"] = True
+        finally:
+            self.registry.save(record)
+
+    def guard(self, record):
+        """Проверять TTL монотонными часами и Storage перед новой работой."""
+        deadline = self.deadlines.get(record["session_id"], 0)
+        require(time.monotonic() < deadline
+                and time.time() < record["expires_at"], "GrantExpired")
+        self.storage.probe(record, self.root(record))
+
+    def expire_writers(self):
+        """Останавливать writers по TTL, даже пока RPC ждёт Storage.
+
+        Запись RecoveryRequired выполнит tick после освобождения lock.
+        Runtime stop не удаляет ресурсы и проверяет устойчивые labels.
+        """
+        for record in list(self.unsafe.values()):
+            self.runtime.stop(record)
+        for session, (record, deadline) in list(self.leases.items()):
+            expired = time.time() >= record["expires_at"]
+            if time.monotonic() >= deadline or expired:
+                self.runtime.stop(record)
+
+    def tick(self):
+        """Закрыть admission при потере grant, Storage или FUSE."""
+        with self.lock:
+            for record in self.registry.all():
+                if record["state"] not in {"Prepared", "Running", "Quiesced"}:
+                    continue
+                try:
+                    self.guard(record)
+                    require(self.runtime.mount_alive(self.root(record)),
+                            "FuseLost")
+                    if record["state"] == "Running":
+                        require(self.runtime.running(record),
+                                "ContainerExited")
+                except Exception:
+                    self.fault(record, "LeaseOrResourceLost")
+
+    def handle(self, request):
+        """Связать ID с payload; не повторять неизвестный исход."""
+        envelope(request, self.config["node_id"])
+        with self.lock:
+            require(self.accepting and self.reconciled and not self.orphans,
+                    "ReconciliationRequired", 503)
+            if request["operation"] == "session.status":
+                record = self.bound(request)
+                return {"result": self.public(record)}
+            cached = self.registry.begin(request)
+            if cached is not None:
+                return cached
+            try:
+                result = self.dispatch(request)
+                response = {"result": result}
+            except AgentError as error:
+                response = {"error": {"code": error.code}}
+            except Exception:
+                # Не возвращать сообщения сторонних библиотек с payloads.
+                response = {"error": {"code": "OperationFailed"}}
+            self.registry.done(request["operation_id"], response)
+            return response
+
+    def bound(self, request):
+        """Не допустить replay прежнего grant/epoch другой сессией."""
+        record = self.registry.get(request["session_id"])
+        require(record is not None, "SessionNotFound", 404)
+        require(record["epoch"] == request["epoch"]
+                and record["grant_id"] == request["grant_id"], "EpochConflict")
+        return record
+
+    def dispatch(self, request):
+        """Делегировать небольшим методам с явными переходами состояния."""
+        operation = request["operation"]
+        if operation == "session.prepare":
+            return self.prepare(request)
+        record = self.bound(request)
+        handlers = {
+            "session.start": self.start,
+            "session.turn": self.turn,
+            "session.quiesce": self.quiesce,
+            "session.checkpoint": self.checkpoint,
+            "session.finish": self.finish,
+        }
+        return handlers[operation](record, request)
+
+    def prepare(self, request):
+        """Сохранить intent до mount; не перезаписывать recovery staging."""
+        previous = self.registry.get(request["session_id"])
+        if previous:
+            require(previous["state"] == "Finished", "LocalRecoveryRequired")
+            require(request["epoch"] > previous["epoch"], "EpochConflict")
+        data, session = request["data"], request["session_id"]
+        grant = data["grant"]
+        require(time.time() < grant["expires_at"] <= time.time() + 3605,
+                "GrantExpired")
+        require(data["restore"] == (grant["generation"] is not None),
+                "RestoreRequired")
+        record = {
+            "session_id": session, "node_id": self.config["node_id"],
+            "epoch": request["epoch"], "grant_id": request["grant_id"],
+            "expires_at": grant["expires_at"], "state": "Preparing",
+            "native_session_id": data["native_session_id"],
+            "generation": grant["generation"], "durable": False,
+            "writers_stopped": True, "reason": None,
+        }
+        self.registry.save(record)
+        root = self.root(record)
+        try:
+            root.mkdir(mode=0o700, parents=True)
+            for name in ("config", "utilities", "workspace"):
+                (root / name).mkdir(mode=0o700)
+            self.storage.authorize(record, root, grant)
+            self.storage.projection(record, root)
+            restored = self.storage.restore(record, root)
+            require(restored["generation"] == grant["generation"],
+                    "GenerationChanged")
+            if data["restore"]:
+                native.restore(root / "native", restored, session,
+                               data["native_session_id"], record["epoch"])
+            else:
+                native.initialize(root / "native", data["native_session_id"])
+            self.runtime.prepare_access(record, root)
+            process = self.storage.mount(record, root, self.runtime)
+            self.runtime.processes[str(root)] = process
+            self.deadlines[session] = time.monotonic() + max(
+                0, grant["expires_at"] - time.time())
+            self.leases[session] = (dict(record), self.deadlines[session])
+            record["state"] = "Prepared"
+            self.registry.save(record)
+        except Exception:
+            self.fault(record, "PrepareFailed")
+            raise
+        return self.public(record)
+
+    def start(self, record, request):
+        """Не стартовать на обычном каталоге после потери FUSE."""
+        require(record["state"] == "Prepared", "InvalidState")
+        try:
+            self.guard(record)
+            require(self.runtime.mount_alive(self.root(record)), "FuseLost")
+            record.update(state="Starting", writers_stopped=False)
+            self.registry.save(record)
+            self.runtime.start(record, self.root(record))
+            record["state"] = "Running"
+            self.registry.save(record)
+        except Exception:
+            self.fault(record, "StartFailed")
+            raise
+        return self.public(record)
+
+    def turn(self, record, request):
+        """Сохранить local intent; подтвердить FS запись отдельным RPC."""
+        require(record["state"] == "Running", "InvalidState")
+        try:
+            self.guard(record)
+            require(self.runtime.mount_alive(self.root(record)), "FuseLost")
+            record.update(state="Turning", durable=False)
+            self.registry.save(record)
+            atomic_json(self.root(record) / "turn-intent.json", {
+                "operation_id": request["operation_id"],
+                "text": request["data"]["text"],
+            })
+            self.runtime.turn(record, request["operation_id"],
+                              request["data"]["text"])
+            self.guard(record)
+            self.storage.verify_turn(record, self.root(record),
+                                     request["operation_id"],
+                                     request["data"]["text"])
+            native.validate(self.root(record) / "native",
+                            record["native_session_id"])
+            record["state"] = "Running"
+            self.registry.save(record)
+        except Exception:
+            self.fault(record, "TurnOutcomeUncertain")
+            raise
+        return {**self.public(record), "turn_id": request["operation_id"],
+                "workspace_durable": True}
+
+    def quiesce(self, record, request):
+        """Stop всех writers предшествует подтверждению quiesce.
+
+        Только успешно завершённые fixed turns дают доказательство flush.
+        RecoveryRequired нельзя объявить чистым после одного docker stop.
+        """
+        require(record["state"] in {"Running", "Prepared", "Quiesced"},
+                "InvalidState")
+        try:
+            self.runtime.stop(record)
+            self.guard(record)
+            require(self.runtime.mount_alive(self.root(record)), "FuseLost")
+            native.validate(self.root(record) / "native",
+                            record["native_session_id"])
+            record.update(state="Quiesced", writers_stopped=True)
+            self.registry.save(record)
+        except Exception:
+            self.fault(record, "QuiesceUnconfirmed")
+            raise
+        return self.public(record)
+
+    def checkpoint(self, record, request):
+        """Сохранить стабильный checkpoint payload до первого upload."""
+        require(record["state"] in {"Quiesced", "SaveFailed"}, "InvalidState")
+        root = self.root(record)
+        try:
+            self.runtime.stop(record)
+            self.guard(record)
+            payload_path = root / "checkpoint.json"
+            if payload_path.exists():
+                payload = json.loads(payload_path.read_text())
+            else:
+                generation = str(uuid.uuid4())
+                files = native.snapshot(root / "native", root / "snapshot",
+                                        record["native_session_id"])
+                payload = {"generation": generation, "files": files}
+                atomic_json(payload_path, payload)
+            record.update(state="Saving", writers_stopped=True, durable=False)
+            self.registry.save(record)
+            result = self.storage.commit(record, root, payload["generation"],
+                                         payload["files"])
+            require(result.get("durable") is True
+                    and result.get("generation") == payload["generation"],
+                    "DurableAckMissing")
+            record.update(state="Saved", generation=result["generation"],
+                          durable=True, reason=None)
+            self.registry.save(record)
+        except Exception:
+            record.update(state="SaveFailed", durable=False,
+                          reason="CheckpointUnconfirmed")
+            self.registry.save(record)
+            raise
+        return self.public(record)
+
+    def finish(self, record, request):
+        """Удалять runtime/native только после проверенного durable ACK.
+
+        Это локальный cleanup ACK, не освобождение Directory Lock.
+        Backend обязан отдельно получить grant.revoke ACK от Storage.
+        """
+        require(record["state"] in {"Saved", "Cleaning"}
+                and record["durable"] is True
+                and request["data"]["generation"] == record["generation"],
+                "DurableAckRequired")
+        record["state"] = "Cleaning"
+        self.registry.save(record)
+        self.runtime.remove(record)
+        root = self.root(record)
+        self.runtime.unmount(root)
+        require(not self.runtime.mounted(root), "MountStillPresent")
+        if root.exists():
+            shutil.rmtree(root)
+        self.leases.pop(record["session_id"], None)
+        self.unsafe.pop(record["session_id"], None)
+        record.update(state="Finished", writers_stopped=True)
+        self.registry.save(record)
+        return self.public(record)

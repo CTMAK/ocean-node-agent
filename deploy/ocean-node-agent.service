@@ -1,0 +1,31 @@
+[Unit]
+Description=Ocean Node Agent (laboratory test-v1)
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+Group=root
+WorkingDirectory=/opt/ocean-node-agent
+Environment=PYTHONPATH=/opt/ocean-node-agent:/opt/ocean-zfs
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m ocean_node_agent.server --config /etc/ocean-node-agent/agent.json
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=240
+UMask=0077
+LimitNOFILE=2048
+TasksMax=256
+MemoryMax=768M
+CPUQuota=200%
+# Docker daemon должен видеть FUSE mount: используется host mount namespace.
+# PrivateMounts/ProtectSystem создали бы другой namespace и сломали bind.
+PrivateMounts=no
+PrivateTmp=no
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

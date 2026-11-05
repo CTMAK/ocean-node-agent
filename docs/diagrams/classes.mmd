@@ -1,0 +1,55 @@
+classDiagram
+    class Service {
+        lock
+        deadlines
+        leases
+        handle(request)
+        reconcile()
+        expire_writers()
+        tick()
+        checkpoint(record, request)
+    }
+    class Registry {
+        root
+        db
+        get(session)
+        save(record)
+        begin(request)
+        done(operation_id, response)
+    }
+    class Runtime {
+        node
+        image
+        processes
+        inventory()
+        start(record, root)
+        turn(record, operation_id, text)
+        stop(record)
+        unmount(root)
+        prepare_access(record, root)
+        fuse_command(root)
+    }
+    class Storage {
+        config
+        probe(record, root)
+        projection(record, root)
+        mount(record, root, runtime)
+        commit(record, root, generation, files)
+    }
+    class StorageClient {
+        call(operation, data)
+    }
+    class PodmanRuntime {
+        uid
+        gid
+        prefix
+        ready()
+        prepare_access(record, root)
+        fuse_command(root)
+    }
+    Runtime <|-- PodmanRuntime : отдельный rootless trial
+    Service o-- Registry : внедрённая registry
+    Service o-- Runtime : внедрённый runtime
+    Service o-- Storage : внедрённый адаптер
+    Storage ..> StorageClient : создаёт существующий ocean_zfs client
+    Storage ..> Runtime : запускает существующий FUSE CLI

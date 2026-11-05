@@ -1,0 +1,19 @@
+{
+  "node_id": "ocean-node-test",
+  "listen": "192.168.1.92",
+  "port": 9443,
+  "state_root": "/var/lib/ocean-node-agent",
+  "image": "python@sha256:b18b261e1b4974b4f321451ad5251ded85abb22c2b8b262da527dda1d031ab30",
+  "backend_cn": "ocean-node-controller",
+  "tls": {
+    "ca": "/etc/ocean-node-agent/pki/ca.crt",
+    "cert": "/etc/ocean-node-agent/pki/server.crt",
+    "key": "/etc/ocean-node-agent/pki/server.key"
+  },
+  "storage": {
+    "url": "https://192.168.1.90:8443",
+    "ca": "/etc/ocean-zfs/pki/ca.crt",
+    "cert": "/etc/ocean-zfs/clients/node.crt",
+    "key": "/etc/ocean-zfs/clients/node.key"
+  }
+}

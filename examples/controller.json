@@ -1,0 +1,6 @@
+{
+  "url": "https://192.168.1.92:9443",
+  "ca": "/etc/ocean-node-controller/ca.crt",
+  "cert": "/etc/ocean-node-controller/controller.crt",
+  "key": "/etc/ocean-node-controller/controller.key"
+}

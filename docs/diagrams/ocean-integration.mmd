@@ -1,0 +1,22 @@
+flowchart LR
+    U["Frontend — Планируется"] -->|"пользовательский API — Планируется"| B["Ocean Backend — Планируется"]
+    B -->|"каталог, locks, reservations — Планируется"| DB[("Backend metadata DB — Планируется")]
+    B -->|"выбор адреса и worker — Планируется"| R["Реестр Storage и workers — Планируется"]
+    B -->|"grant create phase revoke — Планируется; runner проверен"| Z
+    B -->|"mTLS команды сессии — Планируется; runner проверен"| N
+    subgraph S["Storage VM .90 — реализовано"]
+        Z["Storage API :8443"] --> M[("Локальная metadata SQLite")]
+        Z --> P["ZFS: файлы проектов"]
+        Z --> G["ZFS: committed native generations"]
+    end
+    subgraph W["Worker VM .92 — реализовано"]
+        N["Node API :9443 Docker / :9444 Podman trial"] --> NR[("Локальная registry SQLite")]
+        N --> F["FUSE на worker — root"]
+        N --> C["Временный контейнер; rootless Podman trial проверен"]
+        N --> L["Локальный native staging"]
+        F -->|"bind workspace"| C
+        L <-->|"agent-state RW"| C
+        N -->|"checkpoint HTTPS после остановки writers"| Z
+    end
+    F <-->|"scoped HTTPS RPC и grant"| Z
+    U -->|"File API через Backend — Планируется"| B

@@ -1,0 +1,46 @@
+sequenceDiagram
+    participant U as Frontend — Планируется
+    participant B as Backend и его БД — Планируется
+    participant Z as Storage API
+    participant N as Node Agent
+    participant C as Временный контейнер
+    Note over B,N: Backend пока заменяет административный runner
+    U->>B: Запустить сессию — Планируется
+    B->>B: Права, project→storage, worker reservation, Directory Lock — Планируется
+    B->>Z: grant.create выбранному node_cn
+    Z-->>B: grant_id token epoch expires_at generation
+    B->>N: session.prepare с grant и operation_id
+    N->>Z: grant.config и checkpoint.restore
+    Z-->>N: Закреплённые файлы и committed native generation
+    N->>N: Проверить manifest, локальный staging, FUSE
+    B->>N: session.start
+    N->>C: Создать один контейнер
+    U->>B: Завершить pending saves — Планируется
+    B->>Z: file.write с CAS после Editor barrier — Планируется
+    B->>Z: grant.phase agent
+    B->>N: session.turn
+    C->>Z: Файловые операции через FUSE на worker
+    N-->>B: Fixed turn завершён и выполнен read-back
+    B->>N: session.quiesce
+    N->>C: Остановить всех writers
+    N-->>B: writers_stopped true
+    B->>Z: grant.phase browser
+    Note over B,C: Сейчас same-container resume после quiesce не реализован
+    B->>N: session.checkpoint
+    N->>N: JSONL boundary и SQLite Backup API
+    N->>Z: checkpoint.commit generation и CAS
+    alt Storage подтвердил durable
+        Z-->>N: generation durable true
+        N-->>B: Saved и generation
+        B->>N: session.finish того же generation
+        N->>N: Удалить свои runtime ресурсы и staging
+        N-->>B: Finished
+        B->>Z: grant.revoke
+        Z-->>B: fenced true
+        B->>B: Снять lock и reservation после ACK — Планируется
+        B-->>U: Saved — Планируется
+    else Отказ или неизвестный ACK
+        N->>N: SaveFailed и сохранение staging
+        N-->>B: Сохранение не подтверждено
+        B->>B: Удержать recovery intent и lock — Планируется
+    end

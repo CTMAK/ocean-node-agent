@@ -1,0 +1,53 @@
+# Python: кэши, окружения и результаты сборки.
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Локальная точка синхронизации документации.
+.project-architecture/
+
+# Credentials и тестовый PKI; публичные примеры JSON остаются в examples/.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+*.crt
+/private/
+/secrets/
+/pki/
+/agent.json
+/controller.json
+/node.json
+/backend.json
+/mount.json
+
+# Рабочие состояния и журналы не являются исходниками.
+/runtime/
+/state/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.pid
+
+# Временные файлы редакторов.
+*.swp
+*.swo
+*~
+.DS_Store

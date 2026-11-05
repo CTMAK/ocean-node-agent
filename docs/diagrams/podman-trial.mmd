@@ -1,0 +1,13 @@
+flowchart LR
+    A[Административный клиент на Storage] -->|mTLS API 9444| N
+    subgraph W[Worker — отдельный trial]
+        N[Контроллер Node — root] -->|секреты доступны только root| P[Приватные config и registry]
+        N -->|фиксированный runuser| R[PodmanRuntime — UID 1001]
+        N --> F[FUSE — root, проекция владельца UID 1001]
+        R --> C[Контейнер — UID 0 внутри, UID 1001 на host]
+        F -->|выбранный workspace RW| C
+        S[Локальный native state — UID 1001] <-->|bind RW| C
+        U[Закреплённые config и utilities] -->|bind RO| C
+    end
+    F -->|существующий HTTPS RPC и grant| Z[Storage API и ZFS на .90]
+    D[Основной Docker Node на 9443 — без миграции]

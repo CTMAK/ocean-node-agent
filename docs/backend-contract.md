@@ -1,0 +1,118 @@
+# Backend ↔ Node Agent v1
+
+Реализован JSON RPC `POST /v1/rpc`, HTTPS/TLS ≥1.3, обязательный клиентский
+сертификат отдельного Node API CA и точный CN `backend_cn`. `GET /v1/live`
+проверяет процесс; `GET /v1/ready` — reconciliation, Docker/image и `/dev/fuse`.
+Оба требуют ту же mTLS identity. Readiness не обещает доступность Storage.
+
+## Формат запроса
+
+Все поля обязательны; лишние поля отклоняются. Host paths, image, shell,
+Docker options, mounts и networking не принимаются из API.
+
+```json
+{
+  "version": 1,
+  "operation_id": "250d46e8-324e-4de3-a648-086b60bc0f8f",
+  "operation": "session.start",
+  "node_id": "ocean-node-test",
+  "session_id": "d5ebc8c7-d12e-40d1-94ab-fc213a7b4f13",
+  "grant_id": "0123456789abcdef0123456789abcdef",
+  "epoch": 1,
+  "data": {}
+}
+```
+
+`session_id` и `operation_id` — канонические UUID, grant ID — 32 lowercase hex.
+Ответ: `{"result": {...}}` или `{"error":{"code":"..."}}`, без credentials.
+Ошибки envelope/auth/not found используют HTTP 400/403/404; ошибки execution —
+409, временная недоступность верхнего уровня — 503. Авторитетен `error.code`.
+Body ≤64 KiB; chunked transfer не поддерживается. Контракт закрытого стенда,
+не публичный интернет API. До 16 одновременно обслуживаемых соединений.
+
+## Операции
+
+| operation | Точное data | Предусловие и результат |
+|---|---|---|
+| session.prepare | grant, restore, native_session_id | Новая либо Finished сессия; Prepared |
+| session.start | {} | Prepared; один Running контейнер |
+| session.turn | text | Running; fixed test-v1 turn и Storage read-back |
+| session.quiesce | {} | Running/Prepared/Quiesced; stop cgroup → Quiesced |
+| session.checkpoint | {} | Quiesced/SaveFailed; immutable generation → Saved |
+| session.finish | generation | Saved/Cleaning + durable ACK; cleanup → Finished |
+| session.status | {} | Точное session/grant/epoch; текущий статус |
+
+`prepare.grant` — **точный** ответ существующего Storage `grant.create`:
+`grant_id`, `token`, `epoch`, `expires_at` (Unix seconds), `generation` (UUID/null).
+`restore` — bool, обязан совпадать с наличием поколения. `native_session_id`
+должен совпасть с созданным в Storage. `text` — UTF-8 строка 1..4096 байт.
+Image и команда test-v1 закреплены администратором; registry хранит native ID.
+
+Storage v0.1 не имеет Node endpoint для introspection session/epoch/expiry:
+эту привязку утверждает доверенный mTLS контроллер. Node сверяет envelope,
+локальную registry и scoped доступ; Storage проверяет token/CN/grant/phase.
+При restore дополнительно проверяется manifest session/epoch/native/version.
+Это граница доверия, а не криптографическая проверка содержимого grant Node.
+
+## Порядок управления сессией
+
+1. Backend проверяет пользовательские права и Directory Lock lifetime.
+2. Административным Storage client создаёт grant выбранной папки, привязанный
+   к Node CN. Для новой сессии `agent_type=ocean-test`, `harness_version=test-v1`.
+3. Отправляет scoped grant в prepare; Node загружает pinned projection и native
+   generation, монтирует существующий FUSE. Затем start.
+4. Перед turn: freeze UI → save barrier → Storage `grant.phase=agent` → Node turn.
+5. Получает реальный Node quiesce ACK: контейнер остановлен, fixed turns прошли
+   fsync/read-back. Лишь затем Storage phase=browser и reload/revision barrier.
+6. Checkpoint → durable ACK → finish. Отдельно получает Storage `grant.revoke`
+   ACK, прежде чем освобождать lock/выдавать нового writer.
+
+`workspace_durable=true` означает read-back записанного fixed turn файла после
+fsync. Только `writers_stopped=true` после quiesce доказывает остановку всего
+container cgroup по данным Docker. Событие окончания модели его не заменяет.
+
+## Повторы и неизвестный исход
+
+Registry SQLite WAL/FULL сохраняет hash полного envelope до side effects.
+Тот же operation ID и payload возвращают исходный сохранённый ответ; другой
+payload с тем же ID → `OperationConflict`. Ответ повторной команды исторический;
+текущий статус нужно читать через session.status с новым ID.
+
+После crash незакрытая операция → `OutcomeUnknown`, без слепого replay. Клиент
+сохраняет исходный envelope до отправки и не создаёт новый ID для повторного
+turn после timeout. `session.status` — чистое чтение, не записывается в journal.
+Новые IDs не обходят state machine: повтор start не создаст второй контейнер.
+
+При `SaveFailed` можно отправить checkpoint **с новым operation ID**: Node
+использует сохранённые generation/files и Storage CAS/idempotency. Локальный
+checkpoint payload нельзя менять, пока исход старого upload не установлен.
+
+Важные коды: `EpochConflict`, `InvalidState`, `LocalRecoveryRequired`,
+`GrantExpired`, `OutcomeUnknown`, `DurableAckRequired`, `FuseLost`,
+`CheckpointHashMismatch`, `IncompatibleManifest`, `OperationFailed`.
+Последний скрывает сторонние exception messages, которые могли бы содержать
+секреты; статус/сохранённые ресурсы подлежат административной диагностике.
+
+## Отказы и повторная авторизация
+
+Новый turn/start проверяет локальный TTL и scoped Storage RPC. Монотонный
+локальный deadline не продлевается переводом часов назад. Есть отдельный TTL
+watchdog, который не ждёт service lock/Storage RPC; Docker операции stop/start
+сериализованы. Revoke/потерю Storage и ресурсов проверяет второй monitor.
+Storage client имеет собственный timeout 180 секунд; мгновенный local stop при
+сетевом разрыве не обещается. Server fence работает независимо от local monitor.
+
+После restart Node останавливает собственные containers, сохраняет staging и
+объявляет RecoveryRequired. Автоматическое восстановление непроверенного dirty
+state и reauthorize in-place **Planned**: API намеренно не разрешает перезаписать
+такую сессию. Нужны операторская сверка и новый server-fenced grant; процедура
+описана в [эксплуатации](operations.md). Нормальное restore Finished сессии под
+новым epoch реализовано. Heartbeat не освобождает Directory Lock. Продление
+lease через Node API пока отсутствует: для лаборатории TTL до 3600 секунд.
+
+
+## Rootless trial
+
+На 9444 доступен тот же контракт через отдельный Podman trial. Runtime нельзя
+выбирать полем клиентского запроса; он закреплён точкой запуска службы. Основной
+9443 остаётся Docker. Подробности и границы — [Podman trial](podman-trial.md).

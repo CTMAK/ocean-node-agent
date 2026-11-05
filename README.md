@@ -1,0 +1,78 @@
+# Ocean Node Agent
+
+Локальный исполнитель сессий Ocean: управляет Docker, scoped FUSE mount,
+локальным native state и checkpoint через существующий Ocean ZFS client.
+Будущий Backend вызывает mTLS API; для лаборатории подготовлен административный
+runner. Первый harness — только детерминированный `ocean-test/test-v1`.
+
+**Основной Docker runtime, проверен 04.11.2026:** служба установлена и работает на `Ocean-agent-worker`
+(`192.168.1.92:9443`). Полный test-v1 lifecycle через mTLS API, restore в новом
+контейнере и реальные отказные сценарии проверены. Это лабораторный прототип;
+интеграции настоящих Codex/Claude/DeepSeek и production recovery пока нет.
+
+05.11.2026 отдельно установлен и проверен **rootless Podman trial** на порту
+9444. Root контейнера отображается в непривилегированный UID worker. Основной
+Docker runtime остаётся действующим. [Устройство и команды trial](docs/podman-trial.md).
+
+## Быстрый старт
+
+Python 3.12+, stdlib. Storage client берётся из отдельного Ocean ZFS v0.1,
+без копирования storage authority в этот проект. Для worker нужны Docker,
+`fuse3`, `python3-fusepy`/libfuse2, systemd и локально доступный pinned image.
+
+```bash
+python3 -W error::ResourceWarning -m unittest discover -v
+PYTHONPATH="$PWD:../ocean-zfs" python3 -m ocean_node_agent.server --help
+```
+
+Установка на worker из подготовленной копии проекта, **после** настройки
+сертификатов и проверки paths по [инструкции](docs/operations.md):
+
+```bash
+sudo python3 deploy/install.py --source "$PWD" \
+  --config /etc/ocean-node-agent/agent.json
+```
+
+Пример без секретов: [examples/agent.json](examples/agent.json). Pinned image
+сверен с локальным Docker image на worker и использован в реальных тестах.
+API PKI отдельно от Storage PKI; Backend Storage key не переносится на worker.
+
+На доверенном Storage/admin host с установленными обоими клиентскими пакетами:
+
+```bash
+PYTHONPATH="$PWD:/opt/ocean-zfs" python3 -m tests.smoke_vm \
+  --storage-config /etc/ocean-zfs/clients/backend.json \
+  --controller-config /etc/ocean-node-controller/controller.json
+```
+
+Ожидаемый результат runner: новая fixture, start → turn → quiesce → checkpoint →
+finish → server revoke, затем новый epoch/container → restore → продолжение.
+Он не удаляет проект. Команда выполнена успешно на Storage VM.
+
+Дополнительные реальные проверки с доверенной машины с SSH-доступом:
+
+```bash
+python3 -m tests.faults_vm
+python3 -m tests.security_vm
+python3 -m tests.checkpoint_failure_vm
+```
+
+Runner использует SSH stdio bridge на Storage VM; постоянные Backend credentials
+на worker не передаются. Инструкции подготовки bridge — в эксплуатации.
+
+## Документация и помощь
+
+- [Архитектура и границы доверия](docs/architecture.md).
+- [Структура и развёртывание](docs/structure.md).
+- [Контракт будущего Backend](docs/backend-contract.md).
+- [Общее взаимодействие Storage, Node и Backend](docs/ocean-integration.md).
+- [Lifecycle, checkpoint и recovery](docs/mechanisms/lifecycle.md).
+- [Установка и эксплуатация](docs/operations.md).
+- [Rootless Podman trial](docs/podman-trial.md).
+- [Фактические проверки и ограничения](docs/test-report.md).
+- [Git и отсутствие PNG](docs/diagrams/git.md).
+
+Публикация: `Projects/Linux/Ocean/ocean-node-agent/` в Obsidian.
+Сведения о назначенном сопровождающем пока отсутствуют. Изменения предлагайте
+вместе с объяснением порядка stop/flush/commit и релевантными regression tests.
+Commit/push автоматически не выполняются.
