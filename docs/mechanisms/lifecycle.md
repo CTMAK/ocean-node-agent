@@ -70,5 +70,19 @@ agent/version, consistency, предыдущий epoch, точный набор 
 FUSE v0.1 хранит dirty bytes в памяти. При падении процесса они могут быть
 утрачены; сохранение staging не решает этого. Node не расширяет транспорт и не
 подтверждает cleanup/checkpoint после неопределённого turn. Для произвольных
-harness надёжный durable dirty spool и reconciliation — **Planned**. Этот риск
+harness надёжный durable dirty spool и reconciliation — **Планируется**. Этот риск
 блокирует production использование, а не скрывается за успешными unit tests.
+
+## Lease update и сверка после restart
+
+session.lease_update допускается в Prepared/Running/Quiesced, пока прежний local
+lease ещё жив. Storage.lease читает grant.lease с Node CN/token; новый deadline
+ограничен остатком Storage и временем начала запроса. После сети и durable local
+save проверяется прежний monotonic deadline. Ошибка ответа после начала update
+приводит к RecoveryRequired с остановкой writers; staging сохраняется.
+
+Registry.begin фиксирует Pending до исполнения; Registry.done сохраняет ответ
+после обновления session. Crash между ними даёт OutcomeUnknown. После restart
+исторический Done ACK остаётся историей и не возобновляет доступ. GET /v1/inventory
+помогает сравнить собственные записи, но не подтверждает освобождение locks.
+Поля, partial failures и безопасные retries — [контракт](../backend-preparation.md).

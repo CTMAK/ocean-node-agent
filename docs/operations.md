@@ -4,7 +4,8 @@
 04.11.2026. SSH/sudo перепроверены на обеих VM. На доверенном `Ocean-zfs`
 административные исходники находятся в `/opt/ocean-node-agent-admin`, API CA
 в `/etc/ocean-node-api-pki`, controller config в `/etc/ocean-node-controller`.
-Storage authority code не изменялся.
+Позднее Storage получил подготовительные create/result и lease RPC;
+его административная authority на worker не переносилась.
 
 ## Разделение секретов
 
@@ -136,7 +137,7 @@ RecoveryRequired не имеет автоматического resume endpoint.
 4. Сверить Storage committed generation, JSONL/SQLite и workspace turn file.
    Потерянные FUSE buffers нельзя считать восстановленными по native state.
 5. Выбрать восстановление подтверждённого поколения либо ручное восстановление
-   локальной истории. API reauthorization/recovery-import — **Planned**; не
+   локальной истории. API reauthorization/recovery-import — **Планируется**; не
    редактировать registry SQL и не стирать staging ради обхода проверки.
 
 Для принятия нового production harness нужен отдельный поддерживаемый recovery
@@ -172,7 +173,7 @@ CA/неправильном CN и отказ TLS 1.2. Backend Storage credential
 После сверки successful turn fsync/read-back, native SQLite и server fence
 выполнен обычный unmount только собственных двух оставшихся recovery mounts;
 staging не удалялся. На финальной проверке FUSE mounts и работающих containers
-нет. Последующий автоматический recovery-import по-прежнему Planned.
+нет. Последующий автоматический recovery-import по-прежнему Планируется.
 
 
 ## Изолированный rootless Podman trial
@@ -181,3 +182,15 @@ staging не удалялся. На финальной проверке FUSE mou
 в [Podman trial](podman-trial.md). Основной Docker unit не менялся. Rootful
 Podman API service/socket не используются. Перед повторной установкой trial
 нужно завершить его активные сессии; installer откажется при работающих containers.
+
+## Подготовительный контракт Backend — 05.11.2026
+
+Новые операции и условия совместимости: [backend-preparation.md](backend-preparation.md).
+Основной Node — Docker 9443; установленный Podman trial 9444 в этом этапе не
+обновлялся. Перед обновлением служб нужны отсутствие активных grants и нормальное
+завершение рабочих сессий; диагностические staging и retained containers не удалять.
+
+JSON-диагностика: journalctl -u ocean-zfs -o cat либо
+journalctl -u ocean-node-agent -o cat. Логи не содержат tokens/payload и не заменяют
+журналы операций. При неизвестном исходе записи сохранить staging, сверить ACK и
+текущее состояние; timeout не доказывает неуспех и не разрешает снять lock.

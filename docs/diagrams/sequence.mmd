@@ -4,17 +4,32 @@ sequenceDiagram
     participant S as Node Service
     participant R as Runtime и FUSE
     participant L as Локальный staging
-    A->>Z: grant.create scope session Node
+    A->>Z: grant.create: scope, session, Node, data.operation_id
     Z-->>A: token epoch expiry generation
-    A->>S: prepare operation UUID and grant
+    A->>S: prepare: UUID операции и grant
     S->>L: сохранить intent и приватный mount config
-    S->>Z: grant.config and checkpoint.restore
+    S->>Z: grant.config и checkpoint.restore
     Z-->>S: закреплённые файлы и проверенное поколение
     S->>R: существующий scoped FUSE mount
     S-->>A: Prepared
-    A->>S: start operation UUID
+    A->>S: start: UUID операции
     S->>R: создать и запустить свой labelled контейнер
     A->>Z: grant.phase agent после барьера сохранения
+    opt Продление до исходного deadline
+        A->>Z: grant.renew: session/grant/epoch и operation_id
+        Z-->>A: expires_at; повтор не продлевает второй раз
+        A->>S: session.lease_update с data={}
+        S->>Z: grant.lease со scoped credentials
+        Z-->>S: Binding и remaining_seconds
+        alt Прежний lease ещё жив и binding совпал
+            S->>L: Сохранить expires_at; обновить monotonic deadline
+            S-->>A: Подтверждённый lease ACK
+        else Ошибка либо задержка за прежний deadline
+            S->>R: Остановить writers
+            S->>L: Сохранить staging для recovery
+            S-->>A: Ошибка; доступ не возобновляется
+        end
+    end
     A->>S: фиксированный тестовый turn
     S->>L: сохранить intent turn
     S->>R: фиксированный exec fsync и закрытие

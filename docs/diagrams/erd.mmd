@@ -1,11 +1,11 @@
 erDiagram
     SESSIONS {
         TEXT id PK "канонический UUID сессии"
-        TEXT record "NOT NULL JSON: epoch grant state generation"
+        TEXT record "NOT NULL JSON: epoch grant state generation durable writers_stopped expires_at reason"
     }
     OPERATIONS {
         TEXT id PK "UUID операции"
-        TEXT fingerprint "NOT NULL SHA256 запроса"
+        TEXT fingerprint "NOT NULL SHA256 envelope без trace_id"
         TEXT session "NOT NULL корреляция без SQL FK"
         TEXT state "NOT NULL Pending или Done"
         TEXT response "nullable JSON до Done"

@@ -105,7 +105,7 @@ Storage client имеет собственный timeout 180 секунд; мг�
 
 После restart Node останавливает собственные containers, сохраняет staging и
 объявляет RecoveryRequired. Автоматическое восстановление непроверенного dirty
-state и reauthorize in-place **Planned**: API намеренно не разрешает перезаписать
+state и reauthorize in-place **Планируется**: API намеренно не разрешает перезаписать
 такую сессию. Нужны операторская сверка и новый server-fenced grant; процедура
 описана в [эксплуатации](operations.md). Нормальное restore Finished сессии под
 новым epoch реализовано. Heartbeat не освобождает Directory Lock. Продление
@@ -113,7 +113,7 @@ lease реализовано через session.lease_update со scoped под�
 см. [подготовительный контракт](backend-preparation.md). TTL до 3600 секунд.
 
 
-## Rootless trial
+## Отдельный rootless trial
 
 На 9444 доступен тот же контракт через отдельный Podman trial. Runtime нельзя
 выбирать полем клиентского запроса; он закреплён точкой запуска службы. Основной

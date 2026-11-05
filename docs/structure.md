@@ -15,6 +15,7 @@ ocean_node_agent/
   native.py       test-v1 manifests, JSONL/SQLite backup и restore
   harness.py      детерминированный контейнерный test-v1
   errors.py       стабильные безопасные коды ошибок
+  diagnostics.py  JSON события, trace/operation IDs и ограничение частоты
 deploy/
   install.py                  повторяемая установка на worker
   install_podman_trial.py      отдельная установка trial без миграции Docker
@@ -22,7 +23,9 @@ deploy/
   ocean-node-agent.service    systemd служба
 examples/                     configs без секретов
 tests/
-  test_lifecycle.py           fake runtime/storage + настоящая SQLite
+  test_lifecycle.py           подменённые runtime/Storage и настоящая SQLite
+  test_backend_preparation.py lease, повторы, recovery и авторизация inventory
+  lease_vm.py                короткие TTL: renewal, expiry и revoke на VM
   test_security.py            argv/identity/backup regression tests
   smoke_vm.py                 полный API lifecycle на Storage VM
   rpc_bridge.py               SSH stdio client на Storage VM, не служба
@@ -60,7 +63,18 @@ Node API порт 9443, Storage порт 8443; оба TLS 1.3 + client cert. К�
 
 Порядок API вызовов — [Backend contract](backend-contract.md), взаимодействия —
 [Sequence](architecture.md). На Storage VM запускается только административный
-тестовый клиент: полноценный Backend **Planned**. Ocean ZFS code не изменялся.
+тестовый клиент: полноценный Backend **Планируется**. В Ocean ZFS добавлены подготовительные RPC; Storage authority на Node не переносилась.
 
 Rootless trial использует отдельные source/config/state directories и user
 manager. Владение ресурсами и команды — [в описании trial](podman-trial.md).
+
+## Интеграционные дополнения
+
+Service.inventory читает Registry.all, а Storage.lease вызывает scoped grant.lease.
+Методы lease_update и guard сохраняют monotonic deadline и watchdog; token
+не попадает в публичный inventory. wire-поля и ошибки — в
+[контракте подготовки Backend](backend-preparation.md).
+
+Административный max_sessions имеет default 1. Finished/RecoveryRequired не
+занимают execution slot, но сохранённые диагностические ресурсы занимают диск.
+Это не динамический scheduler и не учёт свободного диска.

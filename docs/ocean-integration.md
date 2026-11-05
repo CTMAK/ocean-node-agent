@@ -271,7 +271,7 @@ limits и scheduler ещё не выбраны. Рекомендация для 
 
 Node предоставляет status известной сессии, ready и авторизованный
 GET /v1/inventory со своими сессиями, capabilities и статической capacity.
-Heartbeat enrollment и агрегатная телеметрия staging disk остаются Planned.
+Heartbeat enrollment и агрегатная телеметрия staging disk остаются Планируется.
 Backend получает сведения через сервисный API, без Docker/Podman socket.
 
 ### 5.4. Текущая совместимость Storage ↔ worker
@@ -477,7 +477,7 @@ trace и crash/restart: [подготовительный контракт](back
 1. **Планируется:** Backend DB, права, locks, устойчивые operation intents,
    реестр серверов и атомарные worker reservations.
 2. **Реализовано:** авторизованный inventory и статическая capacity; heartbeat
-   enrollment и scheduler остаются Planned.
+   enrollment и scheduler остаются Планируется.
 3. **Реализовано:** согласованный lease update и lookup/idempotency grant.create;
    общий Storage operation journal не добавлен.
 4. **Планируется:** настоящий harness adapter с проверенным writer barrier и
@@ -497,22 +497,23 @@ APT с постоянным набором инструментов проект
 
 ## 12. Источники и границы проверки
 
-- [Общий контекст Ocean](Ocean_Architecture_Context.md).
-- [Адреса и история стенда](Ocean_Infrastructure.md).
-- [Реализованный Storage контракт](ocean-zfs/docs/implementation.md).
-- [План разделения Storage/Backend metadata](ocean-zfs/docs/backend-refactoring-plan.md).
-- [Node API](ocean-node-agent/docs/backend-contract.md).
-- [Node lifecycle](ocean-node-agent/docs/mechanisms/lifecycle.md).
-- [Rootless Podman trial](ocean-node-agent/docs/podman-trial.md).
-- [Фактические проверки Node](ocean-node-agent/docs/test-report.md).
+- [[Projects/Linux/Ocean/Ocean_Architecture_Context|Общий контекст Ocean]].
+- [[Projects/Linux/Ocean/Ocean_Infrastructure|Адреса и история стенда]].
+- [Реализованный Storage контракт](../../ocean-zfs/docs/implementation.md).
+- [План разделения Storage/Backend metadata](../../ocean-zfs/docs/backend-refactoring-plan.md).
+- [Node API](backend-contract.md).
+- [Node lifecycle](mechanisms/lifecycle.md).
+- [Rootless Podman trial](podman-trial.md).
+- [Фактические проверки Node](test-report.md).
 
 Контракты сверены с ocean_zfs/service.py и ocean_node_agent/validation.py,
 service.py, registry.py, storage.py, server.py. Внешние API и БД Backend здесь
 проектируются, а не объявляются установленными. Классы Node описаны в его
-собственной [архитектуре](ocean-node-agent/docs/architecture.md); фиктивных классов
+собственной [архитектуре](architecture.md); фиктивных классов
 ещё не написанного Backend в документ не добавлено. Таблицы metadata выше
 описывают реальный storage/control формат и отдельно предлагаемую бизнес-модель.
 
 Проверка текста, операций, ссылок и read-back Obsidian проводится отдельно от
 рендеринга Mermaid. Рендеринг и поддержка .mmd embeds в Obsidian не подтверждены.
-Git PNG неприменим: текущая рабочая папка Node не является Git-репозиторием.
+Git-репозитории обоих проектов доступны; текущие коммиты и PNG — в их
+документах docs/diagrams/git.md.

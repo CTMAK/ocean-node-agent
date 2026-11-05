@@ -1,8 +1,10 @@
 # Архитектура Ocean Node Agent v0.1
 
 Реализован локальный executor для test-v1; служба установлена на worker VM,
-полный lifecycle и реальные отказные испытания подтверждены. Ocean Backend **планируется**, его временно заменяет admin
-runner. Storage authority остаётся в отдельном Ocean ZFS v0.1 без изменений.
+полный test-v1 lifecycle и отдельные реальные отказные испытания подтверждены;
+границы новых и исторических проверок разделены в отчёте. Ocean Backend **планируется**, его временно заменяет admin
+runner. Storage authority остаётся в отдельном Ocean ZFS v0.1; добавленные
+grant.create/result и lease RPC описаны в [контракте подготовки Backend](backend-preparation.md).
 
 ## 1. Обзор системы
 
@@ -69,15 +71,32 @@ Service агрегирует внедрённые Registry/Storage/Runtime; он
   cache recovery FUSE нет: это явное препятствие production и real harness.
 
 Административный клиент доверенный: он утверждает session/grant/epoch binding
-при отсутствии соответствующего Node introspection endpoint Storage v0.1.
+при первоначальном prepare. Для lease_update Node уже проверяет session/grant/epoch
+и остаток TTL непосредственно через scoped grant.lease на Storage.
 Реальные адаптеры Codex/Claude/DeepSeek, хранилище credentials и UI locks
 **планируются**.
+
+## Подготовительные возможности Backend
+
+- grant.create/result на Storage решают потерянный ответ выдачи token;
+  Backend остаётся **Планируется** и обязан хранить собственные intents/locks.
+- session.lease_update проверяет прежний deadline до и после scoped grant.lease.
+  Controller не назначает срок доступа сам; restart требует recovery.
+- GET /v1/inventory требует Backend CN и возвращает только свои records,
+  capabilities и административную capacity. Снимок не освобождает locks.
+- Registry fingerprint исключает только диагностический trace_id. Исторический
+  Done ACK не является повторной авторизацией после restart.
+- diagnostics.py выдаёт безопасные JSON записи; monitor/watchdog события ограничены.
+
+Эти возможности проверены на основном Docker 9443; установленный Podman trial
+9444 в этом этапе не обновлялся. Это два экземпляра одного worker, без fallback.
+Подробности и ошибки: [подготовительный контракт](backend-preparation.md).
 
 ## Эксплуатация и сопровождение
 
 См. [lifecycle/recovery](mechanisms/lifecycle.md), [эксплуатацию](operations.md),
-[Backend contract](backend-contract.md) и [отчёт проверок](test-report.md).
-Mermaid sources — единые редактируемые источники. Рендеринг Mermaid и отображение
+[Контракт Backend](backend-contract.md) и [отчёт проверок](test-report.md).
+Исходники Mermaid — единые редактируемые источники. Рендеринг Mermaid и отображение
 .mmd embeds в Obsidian в этой сессии не проверены; текстовое чтение этого не
 доказывает. Переход к inline Mermaid blocks автоматически не выполняется.
 

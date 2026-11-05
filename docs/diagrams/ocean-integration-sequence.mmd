@@ -7,14 +7,28 @@ sequenceDiagram
     Note over B,N: Backend пока заменяет административный runner
     U->>B: Запустить сессию — Планируется
     B->>B: Права, project→storage, worker reservation, Directory Lock — Планируется
-    B->>Z: grant.create выбранному node_cn
+    B->>Z: grant.create с data.operation_id выбранному node_cn
     Z-->>B: grant_id token epoch expires_at generation
     B->>N: session.prepare с grant и operation_id
     N->>Z: grant.config и checkpoint.restore
     Z-->>N: Закреплённые файлы и committed native generation
     N->>N: Проверить manifest, локальный staging, FUSE
+    opt Потерян ответ create
+        B->>Z: Тот же create или grant.result
+        Z-->>B: Исторический результат либо GrantUnavailable
+    end
     B->>N: session.start
     N->>C: Создать один контейнер
+    opt Продление до исходного срока
+        B->>Z: grant.renew с session/grant/epoch и ID
+        Z-->>B: Подтверждённый срок Storage
+        B->>N: session.lease_update
+        N->>Z: scoped grant.lease
+        Z-->>N: Binding и оставшийся TTL
+        N-->>B: ACK либо ошибка без возобновления истёкшего доступа
+    end
+    B->>N: GET /v1/inventory для сверки после restart — Планируется
+    N-->>B: Свои сессии и capabilities; locks не освобождаются
     U->>B: Завершить pending saves — Планируется
     B->>Z: file.write с CAS после Editor barrier — Планируется
     B->>Z: grant.phase agent

@@ -4,6 +4,8 @@ classDiagram
         deadlines
         leases
         handle(request)
+        inventory()
+        lease_update(record, request)
         reconcile()
         expire_writers()
         tick()
@@ -12,6 +14,7 @@ classDiagram
     class Registry {
         root
         db
+        all()
         get(session)
         save(record)
         begin(request)
@@ -32,11 +35,12 @@ classDiagram
     class Storage {
         config
         probe(record, root)
+        lease(record, root)
         projection(record, root)
         mount(record, root, runtime)
         commit(record, root, generation, files)
     }
-    class StorageClient {
+    class StorageClient["ocean_zfs.client.Client"] {
         call(operation, data)
     }
     class PodmanRuntime {

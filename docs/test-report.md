@@ -47,7 +47,7 @@ connection, manifest/version/hash rejection, сохранение staging, мо�
 отказ доступа; видимый путь и неожиданный EIO не считаются успехом.
 Они не заменяют реальные проверки ниже.
 
-## Реальный API lifecycle: tests/smoke_vm.py
+## Реальный жизненный цикл API: tests/smoke_vm.py
 
 Финальный runner выполнен на Storage VM после повторной установки финального
 кода. Оба прохода успешны; проверены:
@@ -99,7 +99,7 @@ checkpoint payload остались на worker. Retry того же operation I
 неполный upload не опубликован как committed generation. Новый grant тоже отозван.
 Исходная локальная SQLite сохранена, а test dataset с partial incoming не удалён.
 
-## Фактическая изоляция и service identity
+## Фактическая изоляция и сервисная идентичность
 
 `python3 -m tests.security_vm`: финальный прогон PASS.
 
@@ -126,7 +126,7 @@ security runner слишком рано прочитал readiness после Ty
   туда не переносились. Это проверка известных credential locations, не полный
   forensic audit всего диска root worker.
 
-## Финальное состояние и cleanup
+## Финальное состояние и очистка
 
 Служба active, unit enabled; обе Storage службы active. Повторная установка
 финального кода успешна, после неё заново выполнен полный двухэтапный lifecycle.
@@ -143,7 +143,8 @@ recovery FUSE mounts сняты обычным unmount после сверки n
 ## Ограничения
 
 - Реальные Codex/Claude/DeepSeek, автоматический recovery-import/reauthorization
-  из RecoveryRequired, cert rotation/grant renewal и production HA — Planned.
+  из RecoveryRequired, ротация сертификатов и промышленная HA — Планируется.
+  Согласованный grant renewal реализован позднее; см. дополнение подготовки Backend.
 - FUSE v0.1 имеет 16 MiB/file/checkpoint и whole-file memory buffers, POSIX subset
   без links. Полного durable dirty-cache recovery нет; при SIGKILL FUSE могут
   теряться неподтверждённые bytes. Тесты выполнялись после завершённого turn,
@@ -156,9 +157,9 @@ recovery FUSE mounts сняты обычным unmount после сверки n
 - Потерянный durable ACK checkpoint проверен модульно; реальная потеря именно
   ответного пакета после server commit отдельно не инъецировалась.
 - Mermaid rendering и отображение .mmd embeds в Obsidian не проверены. Git PNG
-  неприменим: рабочая папка не является Git-репозиторием.
+  теперь применим: checkout восстановлен, см. [Git-обзор](diagrams/git.md).
 
-## Публикация
+## Историческая публикация
 
 Целевой путь `Projects/Linux/Ocean/ocean-node-agent/`: 13 документов/источников.
 Перед продолжением успешно перечитан отчёт через Obsidian MCP. Обновлённые
@@ -236,3 +237,23 @@ node-test-314d62635a10. Повтор runner создаёт собственну�
 Same-container resume, реальные harness и интерактивный writer barrier,
 recovery-import, production credential protection/retention, Backend DB/locks
 и scheduler остаются открытыми. Commit/push не выполнялись.
+
+## Актуализация архитектуры после публикации подготовительного этапа
+
+Сверены текущие Python-типы, SQL DDL, API, deployment и новые grant/lease/inventory
+механизмы. Архитектура отделяет уже реализованный прототип от Backend и целевых
+изменений «Планируется». Исторические испытания не объявлены повторно выполненными.
+В этом запуске документации службы и VM не изменялись, runtime не мигрировал.
+
+Проверены локальные ссылки и единые источники диаграмм, соответствие полей ERD
+реальным SQLite-таблицам и отсутствие вымышленных SQL FK. Русские подписи Git PNG
+сохраняют исходные имена refs, авторов и сообщения коммитов. PNG сгенерированы,
+имеют ненулевой размер и декодируются Pillow. Локальная среда не содержит
+Mermaid CLI/парсера: автоматический разбор и рендеринг Mermaid не подтверждены.
+Поддержка .mmd-встраиваний интерфейсом Obsidian не проверялась; формат сохранён.
+
+Публикация документации выполняется через MCP в существующие
+Projects/Linux/Ocean/ocean-zfs/ и Projects/Linux/Ocean/ocean-node-agent/.
+Фактическая полнота подтверждается обратным чтением текста и PNG; локальная
+точка синхронизации сохраняется только после проверки всего набора публикации.
+Новые изменения документации в этом запуске не коммитятся автоматически.

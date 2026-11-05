@@ -62,7 +62,11 @@ Runner использует SSH stdio bridge на Storage VM; постоянны
 
 ## Документация и помощь
 
-- [Подготовительный контракт Backend, grants/lease/inventory/logs](docs/backend-preparation.md).
+Состояние на 05.11.2026: подготовка Backend реализована; основной runtime —
+Docker 9443. Podman 9444 остаётся отдельным trial того же worker, без fallback.
+Подробности новых RPC, проверок и ограничений — в документах ниже.
+
+- [Подготовительный контракт Backend: grants, lease, inventory и logs](docs/backend-preparation.md).
 
 - [Архитектура и границы доверия](docs/architecture.md).
 - [Структура и развёртывание](docs/structure.md).
@@ -72,7 +76,7 @@ Runner использует SSH stdio bridge на Storage VM; постоянны
 - [Установка и эксплуатация](docs/operations.md).
 - [Rootless Podman trial](docs/podman-trial.md).
 - [Фактические проверки и ограничения](docs/test-report.md).
-- [Git и отсутствие PNG](docs/diagrams/git.md).
+- [История и состояние Git](docs/diagrams/git.md).
 
 Публикация: `Projects/Linux/Ocean/ocean-node-agent/` в Obsidian.
 Сведения о назначенном сопровождающем пока отсутствуют. Изменения предлагайте

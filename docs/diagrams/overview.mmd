@@ -1,9 +1,9 @@
 flowchart LR
     BE[Ocean Backend — планируется] -->|mTLS RPC v1 — планируется| API
-    ADMIN[Административный тестовый клиент] -->|mTLS RPC v1| API[Node API]
-    ADMIN -->|административные grant phase revoke| ZFS[Ocean ZFS v0.1]
+    ADMIN[Административный тестовый клиент] -->|mTLS RPC v1 и GET inventory| API[Node API]
+    ADMIN -->|Административные create/result/renew/phase/revoke| ZFS[Ocean ZFS v0.1]
     subgraph Worker[Ocean-agent-worker — установлен и проверен]
-        API -->|проверенный запрос| S[Service]
+        API -->|Проверенный запрос; lease_update| S[Service]
         S -->|постоянный журнал| DB[(Локальная registry SQLite)]
         S --> R[Runtime]
         S --> SC[Адаптер scoped Storage]
@@ -14,5 +14,5 @@ flowchart LR
         P[Закреплённые config и utilities] -->|bind RO| C
         N[Локальные native SQLite и JSONL] <-->|bind RW| C
     end
-    SC -->|Node mTLS и grant| ZFS
+    SC -->|Node mTLS и grant; grant.lease| ZFS
     F -->|существующий scoped HTTPS RPC| ZFS
