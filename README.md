@@ -86,3 +86,5 @@ Commit/push автоматически не выполняются.
 ## CI
 
 [Проверки GitHub Actions и ограничения доставки](docs/ci.md).
+
+[Локальные Git hooks: подключение и проверки](docs/hooks.md).
