@@ -76,6 +76,10 @@ def envelope(request, node_id):
     require(operation in FIELDS, "UnknownOperation", 404)
     data = request["data"]
     expected = FIELDS[operation]
+    if operation == 'chat.send' and isinstance(data,dict) and 'model' in data:
+        expected=expected|{'model'}
+        require(isinstance(data['model'],str) and 0<len(data['model'])<=512
+                and all(ord(c)>=32 and not 0xD800<=ord(c)<=0xDFFF for c in data['model']), 'InvalidModel',400)
     if operation == 'session.prepare' and isinstance(data, dict) and 'terminal_agent' in data:
         expected = expected | {'terminal_agent'}
         require(data['terminal_agent'] in {'codex', 'claude', 'opencode'}, 'InvalidAgent', 400)

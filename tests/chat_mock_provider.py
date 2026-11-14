@@ -12,6 +12,7 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version='HTTP/1.1'
     requests=[]
     tool_issued=False
+    question_issued=False
     def log_message(self,*args):pass
     def reply(self,status,body):
         raw=json.dumps(body).encode();self.send_response(status);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
@@ -41,7 +42,8 @@ class Handler(BaseHTTPRequestHandler):
         self.slow='CANCEL_TEST' in serialized
         tools=body.get('tools',[])
         names=[t.get('name') or t.get('function',{}).get('name') for t in tools if isinstance(t,dict)]
-        Handler.requests.append({'path':self.path,'image':any(s in serialized for s in ['input_image','image_url','"type": "image"']), 'tools':names})
+        self.question='QUESTION_TEST' in serialized and not Handler.question_issued
+        Handler.requests.append({'path':self.path,'image':any(s in serialized for s in ['input_image','image_url','"type": "image"']), 'tools':names,'model':body.get('model')})
         if path.endswith('count_tokens'):
             self.reply(200,{'input_tokens':50});return
         tool='TOOL_TEST' in serialized and not Handler.tool_issued
@@ -81,10 +83,15 @@ class Handler(BaseHTTPRequestHandler):
             'usage':{'input_tokens':50,'output_tokens':8,'total_tokens':58,'input_tokens_details':{'cached_tokens':0},'output_tokens_details':{'reasoning_tokens':0}}}})
         self.stream(events)
     def messages(self,body,tool):
+        question=self.question
+        if question:Handler.question_issued=True;tool=True
         content={'type':'tool_use','id':'toolu_fixture','name':'Bash','input':{}} if tool else {'type':'text','text':''}
+        if question:content['name']='AskUserQuestion'
         events=[{'type':'message_start','message':{'id':'msg_fixture','type':'message','role':'assistant','content':[],'model':body.get('model'),'stop_reason':None,'stop_sequence':None,'usage':{'input_tokens':50,'output_tokens':0}}},
                 {'type':'content_block_start','index':0,'content_block':content}]
-        if tool:events.append({'type':'content_block_delta','index':0,'delta':{'type':'input_json_delta','partial_json':json.dumps({'command':TOOL_COMMAND,'description':'Write native protocol fixture'})}})
+        if tool:
+            payload={'questions':[{'question':'Что выбрать?','header':'Выбор','options':[{'label':'Вариант A','description':'Первый'},{'label':'Вариант B','description':'Второй'}],'multiSelect':True}]} if question else {'command':TOOL_COMMAND,'description':'Write native protocol fixture'}
+            events.append({'type':'content_block_delta','index':0,'delta':{'type':'input_json_delta','partial_json':json.dumps(payload)}})
         else:events.append({'type':'content_block_delta','index':0,'delta':{'type':'text_delta','text':ANSWER}})
         events += [{'type':'content_block_stop','index':0},{'type':'message_delta','delta':{'stop_reason':'tool_use' if tool else 'end_turn','stop_sequence':None},'usage':{'output_tokens':8}}, {'type':'message_stop'}]
         if self.slow:
@@ -93,10 +100,13 @@ class Handler(BaseHTTPRequestHandler):
     def completions(self,body,tool,names):
         common={'id':'chatcmpl_fixture','object':'chat.completion.chunk','created':int(time.time()),'model':body.get('model')}
         delta={'role':'assistant','content':ANSWER}
+        question=self.question and 'question' in names
+        if question:Handler.question_issued=True;tool=True
         if tool:
-            name=next((n for n in names if n in ['bash','shell']),None)
+            name='question' if question else next((n for n in names if n in ['bash','shell']),None)
             if not name:self.reply(400,{'error':{'message':'No bash tool in fixture request'}});return
-            delta={'role':'assistant','tool_calls':[{'index':0,'id':'call_fixture','type':'function','function':{'name':name,'arguments':json.dumps({'command':TOOL_COMMAND,'description':'Write native protocol fixture'})}}]}
+            payload={'questions':[{'question':'Что выбрать?','header':'Выбор','options':[{'label':'Вариант A','description':'Первый'},{'label':'Вариант B','description':'Второй'}],'multiple':True}]} if question else {'command':TOOL_COMMAND,'description':'Write native protocol fixture'}
+            delta={'role':'assistant','tool_calls':[{'index':0,'id':'call_fixture','type':'function','function':{'name':name,'arguments':json.dumps(payload)}}]}
         events=[{**common,'choices':[{'index':0,'delta':delta,'finish_reason':None}]}]
         if self.slow:events += [{**common,'choices':[{'index':0,'delta':{'content':'... '},'finish_reason':None}]} for _ in range(20)]
         events += [{**common,'choices':[{'index':0,'delta':{},'finish_reason':'tool_calls' if tool else 'stop'}]},'[DONE]']

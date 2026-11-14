@@ -31,3 +31,22 @@ Canonical config Backend применяется только к новым се�
 Runner использует временный workspace без FUSE. Полный deployed Backend → Node
 → FUSE → Storage проверяется отдельно; отчёт находится в ocean-backend/docs/
 chat-test-report.md.
+
+## Модели и вопросы (15.11.2026)
+
+chat.send принимает optional model ID. Codex turn/start, Claude control set_model,
+OpenCode prompt_async.model меняют модель следующего сообщения в том же native
+разговоре. models событие содержит безопасный каталог текущего провайдера;
+model — подтверждённый native идентификатор для turn. Для OpenCode большой
+bundled каталог читается с лимитом 32 MiB до connected-provider фильтра; сбой
+каталога не завершает работающий чат.
+
+question_answered/question_closed записываются в durable spool. Pending native
+question удаляется после передачи ответа; finish закрывает оставшиеся вопросы.
+Codex JSON-RPC, Claude AskUserQuestion и OpenCode question ответы сохраняют native
+request binding. Каталоги и события не содержат provider API keys.
+
+Проверено: 74 Node unit tests; все три CLI переключили модель в той же сессии
+против локальной HTTP fixture. Claude и OpenCode запросили и получили реальные
+native структурированные ответы. Codex question/reply проверен adapter unit test.
+Документация Backend: docs/models-questions.md.

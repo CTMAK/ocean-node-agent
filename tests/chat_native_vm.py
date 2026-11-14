@@ -15,7 +15,7 @@ png=base64.b64encode(picture).decode()
 try:
  with tempfile.TemporaryDirectory(prefix='ocean-chat-native-') as temporary:
   for agent in ['codex','claude','opencode']:
-   Handler.requests=[];Handler.tool_issued=False
+   Handler.requests=[];Handler.tool_issued=False;Handler.question_issued=False
    record={'session_id':str(uuid.uuid4()),'epoch':1,'grant_id':uuid.uuid4().hex,'terminal_agent':agent,
            'terminal_owner_id':str(uuid.uuid4()),'session_mode':'chat','expires_at':time.time()+600,'state':'Running'}
    root=Path(temporary)/record['session_id']/'1'
@@ -26,6 +26,8 @@ try:
     provider={'npm':'@ai-sdk/openai-compatible','options':{'baseURL':'http://172.17.0.1:19091/v1','apiKey':'fixture-only'},'models':{'fixture-model':{'name':'Fixture','limit':{'context':32768,'output':2048},'modalities':{'input':['text','image'],'output':['text']}}}}
     content=json.dumps({'model':'fixture/fixture-model','provider':{'fixture':provider}})
 
+   if agent=='opencode':
+    value=json.loads(content);value['provider']['fixture']['models']['fixture-model-two']=value['provider']['fixture']['models']['fixture-model'];content=json.dumps(value)
    initialize(root,record,content);runtime=Runtime(config);runtime.prepare_access(record,root);offset=0;events=[]
    def wait(predicate,timeout=90):
     global offset
@@ -39,6 +41,7 @@ try:
    try:
     runtime._start_terminal(record,root);wait(lambda e:any(v['kind']=='ready' for v in e))
     print('READY',agent,flush=True)
+    wait(lambda e:any(v['kind']=='models' for v in e))
     for kind in ['text','image','tool']:
      turn=str(uuid.uuid4());attachments=[]
      if kind=='image':
@@ -52,6 +55,29 @@ try:
      if kind=='image' and not any(r['image'] for r in Handler.requests):raise RuntimeError('Image not sent to model '+agent)
      if kind=='tool' and (not (root/'workspace/native-tool-probe.txt').exists() or not any(e['kind']=='tool' for e in current)):raise RuntimeError('Native tool did not execute '+agent)
      print('PASS native',agent,kind,flush=True)
+    catalog=next(e['data'] for e in events if e['kind']=='models')
+    candidate='fixture/fixture-model-two' if agent=='opencode' else next((m['id'] for m in catalog['items'] if m['id']!=catalog.get('current') and m['id'] not in ('default',)),None)
+    assert candidate,agent+' model catalog has no selectable alternative'
+    switch=str(uuid.uuid4());previous_requests=len(Handler.requests)
+    runtime.chat_write(record,switch,{'op':'send','turn_id':switch,'text':'Switch model in same conversation','attachments':[],'model':candidate})
+    wait(lambda e:any(v['kind']=='turn_completed' and v.get('turn_id')==switch for v in e))
+    done=next(v for v in events if v['kind']=='turn_completed' and v.get('turn_id')==switch)
+    assert done['data']['status']=='completed',(agent,done,events[-4:])
+    assert any(e['kind']=='model' and e.get('turn_id')==switch for e in events),agent+' model acknowledgement missing'
+    assert len(Handler.requests)>previous_requests,agent+' selected model never reached upstream'
+    assert any(r.get('model')==candidate.partition('/')[2] if agent=='opencode' else r.get('model')==candidate or agent=='claude' and r.get('model','').startswith('claude-') for r in Handler.requests[previous_requests:]),agent+' wrong upstream model'
+    print('PASS native',agent,'model switch',candidate,flush=True)
+    question_checked=False
+    if agent in ('claude','opencode'):
+     question_turn=str(uuid.uuid4())
+     runtime.chat_write(record,question_turn,{'op':'send','turn_id':question_turn,'text':'QUESTION_TEST','attachments':[]})
+     wait(lambda e:any(v['kind']=='question' and v.get('turn_id')==question_turn for v in e))
+     question=next(v for v in events if v['kind']=='question' and v.get('turn_id')==question_turn)
+     q=question['data']['questions'][0];key=q.get('id') or q.get('question') or q.get('header') or '0'
+     runtime.chat_write(record,str(uuid.uuid4()),{'op':'control','action':'answer','request_id':question['data']['request_id'],'answers':{key:['Вариант A','Вариант B']}})
+     wait(lambda e:any(v['kind']=='turn_completed' and v.get('turn_id')==question_turn for v in e))
+     assert any(v['kind']=='question_answered' and v.get('turn_id')==question_turn for v in events)
+     question_checked=True;print('PASS native',agent,'question/answer continuation',flush=True)
     cancel_turn=str(uuid.uuid4())
     runtime.chat_write(record,cancel_turn,{'op':'send','turn_id':cancel_turn,'text':'CANCEL_TEST','attachments':[]})
     wait(lambda e:any(v['kind']=='delta' and v.get('turn_id')==cancel_turn for v in e))
@@ -60,7 +86,7 @@ try:
     cancelled=next(v for v in events if v['kind']=='turn_completed' and v.get('turn_id')==cancel_turn)
     assert cancelled['data']['status']=='cancelled',agent+' cancellation failed'
     print('PASS native',agent,'cancel',flush=True)
-    results.append({'agent':agent,'text':True,'image':True,'native_tool_execution':True,'cancel':True,'inference':'deterministic upstream fixture'})
+    results.append({'agent':agent,'text':True,'image':True,'native_tool_execution':True,'cancel':True,'model_switch_same_thread':True,'native_question_answer':question_checked,'inference':'deterministic upstream fixture'})
    finally:runtime.remove(record)
  result={'results':results,'provider_inference_performed':False};Path('/tmp/ocean-chat-native-results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
 finally:server.shutdown();server.server_close()

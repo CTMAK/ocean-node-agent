@@ -36,6 +36,9 @@ class Bridge:
         self.roles = {}
         self.block_message = ''
         self.saw_text = False
+        self.models = {}
+        self.current_model = None
+        self.model_provider = None
         self.closed = threading.Event()
         self.state_file = Path('/agent-state/ocean-chat-state.json')
         try:
@@ -60,6 +63,9 @@ class Bridge:
         with self.state_lock:
             if not self.active:
                 return
+            for request in list(self.questions):
+                self.emit('question_closed', data={'request_id': request})
+            self.questions.clear()
             self.emit('turn_completed', data={'status': 'cancelled' if self.cancelled else status})
             self.active = None
             self.native_turn = None
@@ -88,6 +94,54 @@ class Bridge:
             return value.get('result', {})
         finally:
             self.pending.pop(id, None)
+
+    def claude_rpc(self, subtype, **params):
+        id = str(uuid.uuid4())
+        response = queue.Queue(maxsize=1)
+        self.pending[id] = response
+        try:
+            self.native_write({'type':'control_request','request_id':id,'request':{'subtype':subtype,**params}})
+            value = response.get(timeout=40)
+            if value.get('subtype') == 'error':
+                raise RuntimeError(clip(value.get('error'),2048))
+            return value.get('response',{})
+        finally:
+            self.pending.pop(id,None)
+
+    def publish_models(self, items, current=None):
+        safe = {}
+        for value in items[:1000]:
+            id = value.get('id')
+            if isinstance(id,str) and 0<len(id)<=512 and all(ord(c)>=32 for c in id):
+                safe[id] = {'id':id,'name':clip(value.get('name') or id,200),
+                            'resolved':clip(value.get('resolved') or id,512)}
+        if current:
+            safe.setdefault(current,{'id':current,'name':current,'resolved':current})
+        self.models = safe
+        if current:
+            self.current_model = current
+        self.emit('models',turn=None,data={'items':list(safe.values()),'current':self.current_model})
+
+    def codex_models(self):
+        items=[];cursor=None
+        try:
+            for _ in range(10):
+                page=self.rpc('model/list',{'limit':100,'cursor':cursor,'modelProvider':self.model_provider})
+                items.extend({'id':m['model'],'name':m.get('displayName') or m['model']} for m in page.get('data',[]) if isinstance(m.get('model'),str))
+                cursor=page.get('nextCursor')
+                if not cursor:break
+        except RuntimeError:
+            pass
+        self.publish_models(items,self.current_model)
+
+    def report_model(self, model, turn=None):
+        if not model:
+            return
+        self.current_model=model
+        self.models.setdefault(model,{'id':model,'name':model,'resolved':model})
+        value=self.models.get(model,{})
+        self.emit('model',turn=turn,data={'id':model,'model':value.get('resolved') or model,
+                                        'name':value.get('name') or model})
 
     def start_process(self, argv, env=None):
         self.process = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -138,6 +192,7 @@ class Bridge:
         except RuntimeError:
             pass
         self.emit('ready', data={'agent': self.agent, 'images': True, 'thread_id': self.thread_id})
+        self.codex_models()
 
     def codex_thread(self):
         if self.thread_id:
@@ -147,6 +202,8 @@ class Bridge:
             result = self.rpc('thread/start', {'cwd': '/workspace', 'approvalPolicy': 'never',
                                               'sandbox': 'danger-full-access'})
         self.thread_id = result['thread']['id']
+        self.current_model = result.get('model')
+        self.model_provider = result.get('modelProvider')
         self.save()
 
     def codex_event(self, message):
@@ -192,6 +249,8 @@ class Bridge:
         elif method == 'account/login/completed':
             self.emit('auth', data={'logged_in': params.get('success') is True, 'device_login': True,
                                     'error': clip(params.get('error'), 1024)})
+            if params.get('success'):
+                threading.Thread(target=self.codex_models,daemon=True).start()
         elif method == 'account/updated':
             self.emit('auth', data={'logged_in': bool(params.get('authMode')), 'device_login': True})
 
@@ -203,11 +262,23 @@ class Bridge:
                 '--settings', '{"sandbox":{"enabled":false}}', '--permission-prompt-tool', 'stdio',
                 '--resume' if previous else '--session-id', self.thread_id]
         self.start_process(argv)
+        initialized=self.claude_rpc('initialize',hooks=None)
+        self.publish_models([{'id':m['value'],'name':m.get('displayName'), 'resolved':m.get('resolvedModel')}
+                             for m in initialized.get('models',[]) if isinstance(m.get('value'),str)])
         self.emit('ready', data={'agent': self.agent, 'images': True, 'thread_id': self.thread_id})
 
     def claude_event(self, message):
         type = message.get('type')
-        if type == 'control_request':
+        if type == 'control_response':
+            response=message.get('response',{});pending=self.pending.get(response.get('request_id'))
+            if pending:
+                try:pending.put_nowait(response)
+                except queue.Full:pass
+        elif type == 'control_cancel_request':
+            for id,question in list(self.questions.items()):
+                if question['native']==message.get('request_id'):
+                    self.questions.pop(id,None);self.emit('question_closed',data={'request_id':id})
+        elif type == 'control_request':
             request = message.get('request', {})
             if request.get('tool_name') == 'AskUserQuestion':
                 id = str(uuid.uuid4())
@@ -221,6 +292,7 @@ class Bridge:
             event = message.get('event', {})
             if event.get('type') == 'message_start':
                 self.block_message = event.get('message', {}).get('id', self.active or '')
+                self.report_model(event.get('message',{}).get('model'))
             item = self.block_message+':'+str(event.get('index', 0))
             if event.get('type') == 'content_block_delta' and event.get('delta', {}).get('type') == 'text_delta':
                 self.saw_text = True
@@ -230,6 +302,7 @@ class Bridge:
                 self.emit('tool', item=block.get('id'), data={'name': block.get('name'), 'title': block.get('name'), 'status': 'running'})
         elif type == 'assistant':
             response = message.get('message', {})
+            self.report_model(response.get('model'))
             for index, block in enumerate(response.get('content', [])):
                 if block.get('type') == 'text':
                     self.saw_text = True
@@ -251,6 +324,7 @@ class Bridge:
             self.thread_id = message.get('session_id', self.thread_id)
             self.save()
             self.emit('ready', data={'agent': self.agent, 'images': True, 'model': message.get('model'), 'thread_id': self.thread_id})
+            self.report_model(message.get('model'))
         elif type == 'result':
             if message.get('is_error'):
                 self.emit('error', text=message.get('result') or '\n'.join(message.get('errors', [])), data={'code': 'AgentError'})
@@ -260,13 +334,15 @@ class Bridge:
             self.save()
             self.finish('failed' if message.get('is_error') else 'completed')
 
-    def http(self, path, body=None, timeout=40):
+    def http(self, path, body=None, timeout=40, max_bytes=MAX_LINE):
         request = urllib.request.Request('http://127.0.0.1:4096'+path,
             data=json.dumps(body).encode() if body is not None else None,
             headers={'Content-Type': 'application/json', 'Authorization': self.http_auth})
         try:
             with urllib.request.urlopen(request, timeout=timeout) as response:
-                raw = response.read(MAX_LINE)
+                raw = response.read(max_bytes+1)
+                if len(raw)>max_bytes:
+                    raise RuntimeError('Слишком большой ответ OpenCode')
                 return json.loads(raw) if raw else None
         except urllib.error.HTTPError as error:
             raise RuntimeError('OpenCode HTTP '+str(error.code)) from None
@@ -300,6 +376,20 @@ class Bridge:
         if not self.sse_ready.wait(15):
             raise RuntimeError('OpenCode event stream unavailable')
         self.emit('ready', data={'agent': self.agent, 'images': True, 'thread_id': self.thread_id})
+        items=[];current=None
+        try:
+            config=self.http('/config');current=config.get('model')
+            # Native /provider includes the bundled catalog before connected-provider filtering.
+            providers=self.http('/provider',max_bytes=32*1024*1024)
+            connected=set(providers.get('connected',[]))
+            for provider in providers.get('all',[]):
+                if provider.get('id') not in connected:
+                    continue
+                for id,model in provider.get('models',{}).items():
+                    items.append({'id':provider['id']+'/'+id,'name':(provider.get('name') or provider['id'])+' · '+(model.get('name') or id)})
+        except (OSError,ValueError,RuntimeError):
+            self.emit('activity',text='Список моделей временно недоступен. Текущая модель продолжает работать.')
+        self.publish_models(items,current if isinstance(current,str) else None)
 
     def opencode_events(self):
         while not self.closed.is_set() and self.process.poll() is None:
@@ -330,6 +420,8 @@ class Bridge:
         if type == 'message.updated':
             info = props.get('info', {})
             self.roles[info.get('id')] = info.get('role')
+            if info.get('role')=='assistant' and info.get('providerID') and info.get('modelID'):
+                self.report_model(info['providerID']+'/'+info['modelID'])
             if info.get('role') == 'assistant' and info.get('tokens'):
                 self.emit('usage', data={'tokens': info['tokens'], 'cost': info.get('cost', 0)})
         elif type == 'message.part.delta' and props.get('field') == 'text':
@@ -369,6 +461,9 @@ class Bridge:
         self.cancelled = False
         self.saw_text = False
         self.emit('turn_started')
+        model=message.get('model')
+        if model and model not in self.models:
+            raise RuntimeError('Выбранная модель отсутствует в списке агента. Обновите список моделей.')
         text = message.get('text', '')
         files = message.get('attachments', [])
         for file in files:
@@ -380,10 +475,15 @@ class Bridge:
                 self.codex_thread()
             inputs = [{'type': 'text', 'text': text}] if text else []
             inputs += [{'type': 'localImage', 'path': f['path']} for f in files if f['media_type'].startswith('image/')]
-            result = self.rpc('turn/start', {'threadId': self.thread_id, 'input': inputs,
-                'approvalPolicy': 'never', 'sandboxPolicy': {'type': 'dangerFullAccess'}})
+            params={'threadId':self.thread_id,'input':inputs,'approvalPolicy':'never','sandboxPolicy':{'type':'dangerFullAccess'}}
+            if model:params['model']=model
+            result = self.rpc('turn/start', params)
             self.native_turn = result['turn']['id']
+            self.report_model(model or self.current_model,message['turn_id'])
         elif self.agent == 'claude':
+            if model:
+                result=self.claude_rpc('set_model',model=model)
+                self.report_model(result.get('model') or model,message['turn_id'])
             blocks = [{'type': 'text', 'text': text}] if text else []
             blocks += [{'type': 'image', 'source': {'type': 'base64', 'media_type': f['media_type'],
                         'data': base64.b64encode(Path(f['path']).read_bytes()).decode()}}
@@ -393,7 +493,13 @@ class Bridge:
         else:
             parts = [{'type': 'text', 'text': text}] if text else []
             parts += [{'type': 'file', 'mime': f['media_type'], 'filename': f['filename'], 'url': 'file://'+f['path']} for f in files if f['media_type'].startswith('image/')]
-            self.http('/session/'+self.thread_id+'/prompt_async', {'parts': parts})
+            payload={'parts':parts}
+            if model:
+                provider,_,id=model.partition('/')
+                if not provider or not id:raise RuntimeError('Некорректная модель OpenCode')
+                payload['model']={'providerID':provider,'modelID':id}
+            self.http('/session/'+self.thread_id+'/prompt_async', payload)
+            if model:self.report_model(model,message['turn_id'])
 
     def control(self, message):
         action = message['action']
@@ -444,7 +550,7 @@ class Bridge:
             self.rpc('account/login/cancel', {'loginId': self.login_id})
             self.emit('auth', data={'logged_in': False, 'device_login': True})
         elif action == 'answer':
-            question = self.questions.pop(message.get('request_id'), None)
+            question = self.questions.get(message.get('request_id'))
             if not question:
                 raise RuntimeError('Вопрос уже закрыт')
             answers = message.get('answers', {})
@@ -456,6 +562,8 @@ class Bridge:
                     'response': {'behavior': 'allow', 'updatedInput': input}}})
             else:
                 self.http('/question/'+question['native']+'/reply', {'answers': list(answers.values())})
+            self.questions.pop(message['request_id'],None)
+            self.emit('question_answered',data={'request_id':message['request_id'],'answers':answers})
         else:
             self.emit('error', text='Подключение этого агента настраивается через конфигурацию', data={'code': 'ConfigureProvider'})
 

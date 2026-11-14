@@ -12,7 +12,7 @@ import time
 from .errors import require
 
 KINDS = {'ready', 'delta', 'message', 'tool', 'tool_delta', 'turn_started', 'turn_completed',
-         'error', 'auth', 'usage', 'question', 'activity'}
+         'error', 'auth', 'usage', 'question', 'question_answered', 'question_closed', 'models', 'model', 'activity'}
 MAX_EVENT = 1024 * 1024
 SPOOL_BYTES = 16 * 1024 * 1024
 

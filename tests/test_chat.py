@@ -81,7 +81,8 @@ class NativeProtocolTests(unittest.TestCase):
         bridge.codex_event({'id':9,'method':'item/tool/requestUserInput','params':{'questions':[{'id':'q','question':'Как?'}]}})
         request=next(e['data']['request_id'] for e in bridge.events if e.get('kind')=='question')
         bridge.control({'action':'answer','request_id':request,'answers':{'q':['Так']}})
-        self.assertEqual(bridge.events[-1]['wire']['result']['answers'],{'q':{'answers':['Так']}})
+        self.assertEqual(next(e['wire'] for e in bridge.events if 'wire' in e)['result']['answers'],{'q':{'answers':['Так']}})
+        self.assertTrue(any(e.get('kind')=='question_answered' for e in bridge.events))
         bridge.codex_event({'method':'turn/completed','params':{'turn':{'id':'t','status':'completed'}}})
         self.assertTrue(any(e.get('kind')=='delta' and e['text']=='Привет' for e in bridge.events))
         self.assertTrue(any(e.get('kind')=='tool' and e['text']=='/workspace' for e in bridge.events))
@@ -97,6 +98,38 @@ class NativeProtocolTests(unittest.TestCase):
         bridge.claude_event({'type':'result','is_error':False,'result':'Ответ целиком','usage':{'input_tokens':12}})
         self.assertEqual(len([e for e in bridge.events if e.get('kind')=='message']),1)
         self.assertIsNone(bridge.active)
+
+    def test_models_are_applied_to_native_protocols(self):
+        for agent in ('codex','claude','opencode'):
+            with self.subTest(agent=agent):
+                bridge=self.bridge(agent);bridge.active=None
+                id='fixture/model-b' if agent=='opencode' else 'model-b'
+                bridge.models={id:{'id':id,'name':id}}
+                calls=[]
+                bridge.rpc=lambda method,params:calls.append((method,params)) or {'turn':{'id':'native-turn'}}
+                bridge.claude_rpc=lambda method,**params:calls.append((method,params)) or {'model':'resolved-model-b'}
+                bridge.http=lambda path,body:calls.append((path,body))
+                bridge.send({'turn_id':str(uuid4()),'text':'Same conversation','attachments':[],'model':id})
+                method,params=calls[0]
+                self.assertEqual(params['model'],{'providerID':'fixture','modelID':'model-b'} if agent=='opencode' else id)
+                self.assertTrue(any(e.get('kind')=='model' for e in bridge.events))
+
+    def test_unknown_model_does_not_reach_native_process(self):
+        bridge=self.bridge('codex');bridge.active=None
+        bridge.rpc=lambda *args:self.fail('Unknown model reached native process')
+        with self.assertRaisesRegex(RuntimeError,'модель'):
+            bridge.send({'turn_id':str(uuid4()),'text':'Hello','attachments':[],'model':'unknown'})
+
+    def test_claude_question_reply_and_turn_close(self):
+        bridge=self.bridge('claude')
+        bridge.claude_event({'type':'control_request','request_id':'native-question','request':{'subtype':'can_use_tool','tool_name':'AskUserQuestion','input':{'questions':[{'question':'Как?','multiSelect':True,'options':[{'label':'A'},{'label':'B'}]}]}}})
+        id=next(e['data']['request_id'] for e in bridge.events if e.get('kind')=='question')
+        bridge.control({'action':'answer','request_id':id,'answers':{'Как?':['A','B']}})
+        reply=next(e['wire'] for e in bridge.events if 'wire' in e)
+        self.assertEqual(reply['response']['response']['updatedInput']['answers'],{'Как?':'A, B'})
+        self.assertTrue(any(e.get('kind')=='question_answered' for e in bridge.events))
+        bridge.questions['pending']={'native':'next'};bridge.finish()
+        self.assertTrue(any(e.get('kind')=='question_closed' and e['data']['request_id']=='pending' for e in bridge.events))
 
     def test_opencode_filters_user_parts_and_streams_assistant(self):
         bridge=self.bridge('opencode')
@@ -152,7 +185,7 @@ class ChatProtocolTests(unittest.TestCase):
         self.assertIn('result',result);self.assertIn('result',self.call('session.start'))
 
     def test_chat_send_is_idempotent_and_terminal_input_is_rejected(self):
-        self.launch();message={'turn_id':str(uuid4()),'text':'Один раз','attachments':[]}
+        self.launch();message={'turn_id':str(uuid4()),'text':'Один раз','attachments':[],'model':'fixture-model'}
         request=self.request('chat.send',message)
         first=self.service.handle(request);second=self.service.handle(request)
         self.assertEqual(first,second);self.assertEqual(len(self.received),1)
@@ -174,6 +207,8 @@ class ChatProtocolTests(unittest.TestCase):
         cases=[('chat.upload',{'id':'../outside','filename':'file','media_type':'text/plain','content':'YQ=='}),
                ('chat.upload',{'id':str(uuid4()),'filename':'../file','media_type':'text/plain','content':'YQ=='}),
                ('chat.control',{'action':'auth_start','data':{'op':'send'}}),
+               ('chat.send',{'turn_id':str(uuid4()),'text':'test','attachments':[],'model':'bad\nmodel'}),
+               ('chat.send',{'turn_id':str(uuid4()),'text':'test','attachments':[],'model':'bad\ud800model'}),
                ('chat.control',{'action':'cancel','data':{'turn_id':'not-uuid'}})]
         for method,data in cases:
             with self.subTest(method=method),self.assertRaises(AgentError):self.call(method,data)
