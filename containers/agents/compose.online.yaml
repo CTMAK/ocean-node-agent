@@ -1,0 +1,17 @@
+---
+# Explicit standalone development mode. This enables outbound networking.
+# Keep model credentials in the operator environment, never in image layers.
+services:
+  codex:
+    network_mode: bridge
+    environment:
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+  claude:
+    network_mode: bridge
+    environment:
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+  opencode:
+    network_mode: bridge
+    environment:
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"

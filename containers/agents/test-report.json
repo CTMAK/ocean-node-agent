@@ -1,0 +1,42 @@
+{
+  "timestamp_utc": "2026-11-14T13:23:38.505297+00:00",
+  "platform": "linux/amd64",
+  "base_image": "node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54",
+  "agents": [
+    {
+      "agent": "codex",
+      "version": "codex-cli 0.169.0",
+      "image": "ocean/agent-codex:0.169.0",
+      "image_id": "sha256:ad65a48b5801323e4736feef1a687dfe77497efb7eceaf421bb4d2a4c34e1a9e",
+      "image_size_bytes": 298100155,
+      "cli_help": "passed",
+      "non_root_read_only_workspace": "passed",
+      "state_persistence": "passed",
+      "state_isolation": "passed",
+      "network": "none",
+      "model_request": "not run",
+      "node_session_integration": "not implemented",
+      "status": "passed"
+    },
+    {
+      "agent": "claude",
+      "image": "ocean/agent-claude:2.1.325",
+      "status": "blocked",
+      "reason": "MissingSSE42",
+      "exit_code": 134,
+      "model_request": "not run",
+      "node_session_integration": "not implemented",
+      "image_id": "sha256:74eed658f3ecc6874ce46224f01e423f79314917eac47cdc57bffb61ab8c2ee1"
+    },
+    {
+      "agent": "opencode",
+      "image": "ocean/agent-opencode:1.19.5",
+      "status": "blocked",
+      "reason": "MissingSSE42",
+      "exit_code": 134,
+      "model_request": "not run",
+      "node_session_integration": "not implemented",
+      "image_id": "sha256:67b56d98e7020fbaca1b74e2727b5eb1ac1b40e69e8a0dea1f02bfcc023a272b"
+    }
+  ]
+}

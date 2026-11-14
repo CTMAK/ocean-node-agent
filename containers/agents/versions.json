@@ -1,0 +1,33 @@
+{
+  "platform": "linux/amd64",
+  "base_image": "node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb23fceb061c54",
+  "agents": {
+    "codex": {
+      "version": "0.169.0",
+      "package": "@openai/codex",
+      "package_version": "0.169.0-linux-x64",
+      "tarball": "https://registry.npmjs.org/@openai/codex/-/codex-0.169.0-linux-x64.tgz",
+      "integrity": "sha512-o05NyAOCDygSPRo1yinzxvkRSdmsZyBD9E7mbpmjRanSfM8lypqWtQgEo4XfNkwhuCR2aFu8mlGOsQGFXVbVww==",
+      "binary": "vendor/x86_64-unknown-linux-musl/bin/codex",
+      "image": "ocean/agent-codex:0.169.0"
+    },
+    "claude": {
+      "version": "2.1.325",
+      "package": "@anthropic-ai/claude-code-linux-x64",
+      "package_version": "2.1.325",
+      "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.325.tgz",
+      "integrity": "sha512-BqZzMvP/zgLLL34S+7OzbG+cyoFp7gwWHU5koVwsyMlTAz+0zZAmbY+UkzvtN2RXxp6AcMenbYIjQJxoXfUY3w==",
+      "binary": "claude",
+      "image": "ocean/agent-claude:2.1.325"
+    },
+    "opencode": {
+      "version": "1.19.5",
+      "package": "opencode-linux-x64-baseline",
+      "package_version": "1.19.5",
+      "tarball": "https://registry.npmjs.org/opencode-linux-x64-baseline/-/opencode-linux-x64-baseline-1.19.5.tgz",
+      "integrity": "sha512-9kA+st3XXtCXMPx5f3Ld1u19uoHTO2u2Btt8a2cqhJ4GIqVbD1mXLevj3LHFEmtuQoFGk+UstGnl38sCqXj5sQ==",
+      "binary": "bin/opencode",
+      "image": "ocean/agent-opencode:1.19.5"
+    }
+  }
+}

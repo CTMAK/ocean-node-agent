@@ -60,6 +60,12 @@ python3 -m tests.checkpoint_failure_vm
 Runner использует SSH stdio bridge на Storage VM; постоянные Backend credentials
 на worker не передаются. Инструкции подготовки bridge — в эксплуатации.
 
+## Подготовленные CLI-контейнеры
+
+Отдельные образы Codex CLI, Claude Code и OpenCode, сборка и реальные Docker
+проверки — [containers/agents](containers/agents/README.md). Это подготовка
+окружения; рабочий Node API пока поддерживает только `ocean-test/test-v1`.
+
 ## Документация и помощь
 
 Состояние на 05.11.2026: подготовка Backend реализована; основной runtime —
