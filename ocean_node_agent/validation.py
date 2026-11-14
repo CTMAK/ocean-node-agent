@@ -75,6 +75,13 @@ def envelope(request, node_id):
     if operation == 'session.prepare' and isinstance(data, dict) and 'terminal_agent' in data:
         expected = expected | {'terminal_agent'}
         require(data['terminal_agent'] in {'codex', 'claude', 'opencode'}, 'InvalidAgent', 400)
+        if 'terminal_owner_id' in data or 'agent_config' in data:
+            expected = expected | {'terminal_owner_id', 'agent_config'}
+            uuid_text(data.get('terminal_owner_id'))
+            content = data.get('agent_config')
+            if content is not None:
+                from .agent_settings import validate
+                validate(data['terminal_agent'], content)
     require(isinstance(data, dict) and set(data) == expected,
             "InvalidFields", 400)
     if operation == "session.prepare":

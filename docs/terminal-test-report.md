@@ -43,3 +43,17 @@ watchdog с удалением контейнера. После исправле
 checkpoint/resume после остановки или аварии не выполнялись. Public HTTPS/WSS
 proxy не настраивался: browser suite использовал локальный SSH-туннель;
 Backend ↔ Node ↔ Storage использовали существующие mTLS-интерфейсы.
+
+## Дополнение: конфиги и сохранение авторизации
+
+14.11.2026: **59 unit tests PASS** на Linux Node VM (Python 3.12.3, 4,336 с).
+Новые тесты используют настоящие временные файлы: native config paths, перенос
+credential JSON между сессиями одного owner, изоляция другого owner, partial
+write, symlink/FIFO denial. Три настоящих CLI дополнительно запущены через новый
+Runtime в отдельных временных Docker workspace: native config UID 1000 и
+параметры без внутренней sandbox/approvals проверены. FUSE в этом дополнительном
+прогоне не использовался, model inference не выполнялся.
+
+Codex login status распознал старую авторизацию в readonly HOME при network=none.
+Credential cache перенесён после сверки владельца каждого UUID с Backend DB.
+Никаких токенов или содержимого auth.json в отчёте нет.

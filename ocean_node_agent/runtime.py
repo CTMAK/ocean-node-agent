@@ -7,6 +7,7 @@ from urllib.parse import quote
 import os
 import re
 import subprocess
+import shlex
 import sys
 import threading
 import time
@@ -112,7 +113,10 @@ class Runtime:
         """Map only terminal workspace identity; never chown remote project files."""
         if record.get('terminal_agent'):
             self.terminal_roots.add(str(root))
-            os.chown(root / 'native', 1000, 1000)
+            for directory, folders, files in os.walk(root / 'native', followlinks=False):
+                os.chown(directory, 1000, 1000, follow_symlinks=False)
+                for name in files:
+                    os.chown(os.path.join(directory, name), 1000, 1000, follow_symlinks=False)
 
     def fuse_command(self, root):
         """Запускать существующий клиент без изменения файлового транспорта."""
@@ -167,6 +171,12 @@ class Runtime:
         agent = record['terminal_agent']
         require(agent in self.terminal_images, 'AgentUnavailable')
         spec = self.terminal_images[agent]
+        command = ['/usr/local/bin/ocean-agent']
+        if agent == 'codex':
+            command += ['--no-daemon', '--dangerously-bypass-approvals-and-sandbox',
+                        '-c', 'cli_auth_credentials_store="file"']
+        elif agent == 'claude':
+            command += ['--dangerously-skip-permissions', '--settings', '{"sandbox":{"enabled":false}}']
         argv = ['docker', 'create', '--name', self.name(record), '--pull', 'never',
                 '--restart', 'no', '--interactive', '--tty', '--network', self.terminal_network,
                 '--user', '1000:1000', '--read-only', '--cap-drop', 'ALL',
@@ -174,19 +184,21 @@ class Runtime:
                 '--memory', '2g', '--memory-swap', '2g', '--pids-limit', '256',
                 '--log-driver', 'none', '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=268435456,mode=1777',
                 '--workdir', '/workspace', '--env', 'TERM=xterm-256color', '--env', 'COLORTERM=truecolor']
+        if agent == 'opencode':
+            argv += ['--env', 'OPENCODE_CONFIG_CONTENT={"permission":{"*":"allow"}}']
         for key, value in self.labels(record).items():
             argv += ['--label', key + '=' + value]
         argv += ['--mount', f'type=bind,src={root / "workspace"},dst=/workspace,bind-propagation=rprivate',
                  '--mount', f'type=bind,src={root / "native"},dst=/agent-state',
                  '--entrypoint', '/usr/bin/tini', spec['image'], '--', 'tmux', '-u', '-f', '/dev/null',
-                 'new-session', '-A', '-s', 'ocean', '/usr/local/bin/ocean-agent']
+                 'new-session', '-A', '-s', 'ocean', shlex.join(command)]
         self.run(argv)
         require(time.time() < record['expires_at'], 'GrantExpired')
         self.terminals.start(self.name(record), ['docker', 'start', '--attach', '--interactive', self.name(record)])
         for _ in range(50):
             if self.running(record):
                 try:
-                    for option, value in [('status', 'off'), ('prefix', 'None'), ('prefix2', 'None')]:
+                    for option, value in [('status', 'off'), ('prefix', 'None'), ('prefix2', 'None'), ('escape-time', '0')]:
                         self.run(['docker', 'exec', self.name(record), 'tmux', 'set-option', '-g', option, value])
                     return
                 except AgentError:
@@ -195,7 +207,16 @@ class Runtime:
         require(False, 'ContainerNotRunning')
 
     def terminal_read(self, record, offset):
+        from .agent_settings import capture
+        capture(self.root_for_terminal(record), record)
         return self.terminals.get(self.name(record)).read(offset)
+
+    def root_for_terminal(self, record):
+        # Terminal roots are registered before mount/start; no client host path.
+        suffix = '/' + record['session_id'] + '/' + str(record['epoch'])
+        found = [root for root in self.terminal_roots if root.endswith(suffix)]
+        require(len(found) == 1, 'TerminalUnavailable')
+        return Path(found[0])
 
     def terminal_write(self, record, data):
         self.terminals.get(self.name(record)).write(data)
@@ -256,6 +277,12 @@ class Runtime:
     def remove(self, record):
         """Без force: удалять только остановленный собственный контейнер."""
         with self.control_lock:
+            if record.get('terminal_owner_id'):
+                from .agent_settings import capture
+                roots = [root for root in self.terminal_roots
+                         if root.endswith('/' + record['session_id'] + '/' + str(record['epoch']))]
+                if len(roots) == 1:
+                    capture(Path(roots[0]), record)
             self._stop(record)
             if self.inspect(record):
                 self.run(["docker", "rm", self.name(record)])

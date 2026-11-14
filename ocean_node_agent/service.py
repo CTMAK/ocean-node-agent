@@ -146,6 +146,12 @@ class Service:
                     self.fault(record, "LeaseOrResourceLost")
 
     def handle(self, request):
+        # The shared SQLite connection and diagnostic record lookup must be
+        # serialized together, including reads after _handle returns.
+        with self.lock:
+            return self._handle_logged(request)
+
+    def _handle_logged(self, request):
         started = time.monotonic()
         envelope(request, self.config["node_id"])
         token = context.set({k: request.get(k) for k in ("trace_id", "operation_id", "session_id", "grant_id", "epoch")})
@@ -312,6 +318,8 @@ class Service:
         }
         if terminal_agent:
             record['terminal_agent'] = terminal_agent
+            if 'terminal_owner_id' in data:
+                record['terminal_owner_id'] = data['terminal_owner_id']
         self.registry.save(record)
         root = self.root(record)
         try:
@@ -328,6 +336,8 @@ class Service:
                                data["native_session_id"], record["epoch"])
             elif terminal_agent:
                 (root / 'native').mkdir(mode=0o700)
+                from .agent_settings import initialize
+                initialize(root, record, data.get('agent_config'))
             else:
                 native.initialize(root / "native", data["native_session_id"])
             self.runtime.prepare_access(record, root)

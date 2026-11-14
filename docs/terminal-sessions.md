@@ -100,3 +100,37 @@ Backend token и Docker socket в CLI не передаются. Вход в а�
 Inventory публикует `terminal_agents` с версиями и `terminal_reconnect=true`.
 Прежний `same_container_resume=false` описывает test-v1 checkpoint restore,
 который создаёт новый контейнер; это не запрет browser attach к работающему CLI.
+
+## Конфиг и авторизация пользователя (14.11.2026)
+
+Новый prepare может включать пару `terminal_owner_id` (канонический UUID
+пользователя Backend) и `agent_config` (строка или null). Они допустимы только
+вместе с terminal_agent. Owner поступает от доверенного Backend, а не из
+браузерного session input. Проверка TOML/JSON и лимита 64 KiB выполняется до
+journal/mount. В registry записывается owner UUID, но не текст конфига или ключи.
+Config остаётся в приватном native HOME, не в workspace/FUSE или mount.json.
+
+На каждом новом prepare создаётся отдельный `native/home` и конфиг копируется
+в `.codex/config.toml`, `.claude/settings.json` или
+`.config/opencode/opencode.json`. Файлы получают UID/GID 1000 и mode 0600.
+Backend сохраняет launch snapshot, так что изменение настроек влияет на
+последующие сессии. Нативный CLI может дополнять свой файл при работе.
+
+Авторизация между UUID сессий сохраняется в private Node cache
+`<staging>/agent-credentials/<owner UUID>/<agent>`. Копируются только
+`.codex/auth.json`, `.claude/.credentials.json`, `.claude.json` и
+`.local/share/opencode/auth.json`, в соответствии с выбранным агентом.
+Cache не монтируется в контейнер. При чтении native пути применяется openat с
+O_NOFOLLOW к каждому компоненту; читаются только обычные JSON-объекты до 1 MiB.
+Неверный/частичный файл не заменяет прежний cache. Перенос между Node и
+распространение logout на ранее запущенные сессии пока не реализованы.
+
+Codex: --no-daemon --dangerously-bypass-approvals-and-sandbox и file credential
+store. Claude: --dangerously-skip-permissions и --settings с sandbox.enabled=false.
+OpenCode: OPENCODE_CONFIG_CONTENT задаёт permission {"*":"allow"}. Внешняя
+Docker изоляция сохраняется. tmux escape-time=0 исключает задержку отдельного Esc.
+SQLite RPC, включая lookup для diagnostics, сериализованы общим Service RLock.
+
+При обновлении Node работающие контейнеры останавливаются штатной reconciliation;
+развёртывание требует свободного Node или согласованного завершения активных
+сессий. Restart сам по себе не восстанавливает выполнявшуюся задачу.
