@@ -2,13 +2,14 @@
 
 Локальный исполнитель сессий Ocean: управляет Docker, scoped FUSE mount,
 локальным native state и checkpoint через существующий Ocean ZFS client.
-Будущий Backend вызывает mTLS API; для лаборатории подготовлен административный
-runner. Первый harness — только детерминированный `ocean-test/test-v1`.
+Backend вызывает mTLS API. Поддерживаются тестовый harness, технические PTY
+сессии и нативный чат Codex, Claude Code и OpenCode.
 
 **Основной Docker runtime, проверен 04.11.2026:** служба установлена и работает на `Ocean-agent-worker`
 (`192.168.1.92:9443`). Полный test-v1 lifecycle через mTLS API, restore в новом
 контейнере и реальные отказные сценарии проверены. Это лабораторный прототип;
-интеграции настоящих Codex/Claude/DeepSeek и production recovery пока нет.
+нативные Codex/Claude Code/OpenCode добавлены 14.11.2026. Production recovery
+живых процессов пока нет.
 
 05.11.2026 отдельно установлен и проверен **rootless Podman trial** на порту
 9444. Root контейнера отображается в непривилегированный UID worker. Основной
@@ -101,3 +102,15 @@ Commit/push автоматически не выполняются.
 [Проверки GitHub Actions и ограничения доставки](docs/ci.md).
 
 [Локальные Git hooks: подключение и проверки](docs/hooks.md).
+
+## Нативный чат (14.11.2026)
+
+`chat-v1` использует Codex app-server JSON-RPC, Claude Code stream-json и
+OpenCode serve REST/SSE. По одной независимой CLI/container на сессию; закрытие
+браузера не завершает агент. Backend хранит переписку в PostgreSQL и обслуживает
+доставку независимо от WebSocket. [Протокол и эксплуатация](docs/chat-sessions.md).
+
+71 unit tests и manual Docker runner проверены на Node VM.
+`sudo PYTHONPATH=.:/opt/ocean-zfs python3 -m tests.chat_native_vm` запускает
+настоящие CLI против тестового HTTP upstream: текст, image, shell tool и cancel.
+Это проверка native протоколов; реальные модели не вызываются.

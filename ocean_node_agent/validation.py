@@ -23,6 +23,10 @@ FIELDS = {
     "terminal.read": {"offset"},
     "terminal.input": {"content"},
     "terminal.resize": {"cols", "rows"},
+    'chat.read': {'after', 'limit'},
+    'chat.send': {'turn_id', 'text', 'attachments'},
+    'chat.control': {'action', 'data'},
+    'chat.upload': {'id', 'filename', 'media_type', 'content'},
 }
 
 
@@ -75,6 +79,9 @@ def envelope(request, node_id):
     if operation == 'session.prepare' and isinstance(data, dict) and 'terminal_agent' in data:
         expected = expected | {'terminal_agent'}
         require(data['terminal_agent'] in {'codex', 'claude', 'opencode'}, 'InvalidAgent', 400)
+        if 'session_mode' in data:
+            expected = expected | {'session_mode'}
+            require(data['session_mode'] == 'chat' and 'terminal_owner_id' in data, 'InvalidChatMode', 400)
         if 'terminal_owner_id' in data or 'agent_config' in data:
             expected = expected | {'terminal_owner_id', 'agent_config'}
             uuid_text(data.get('terminal_owner_id'))
@@ -123,3 +130,46 @@ def envelope(request, node_id):
     if operation == 'terminal.resize':
         require(all(type(data[k]) is int and 2 <= data[k] <= 500 for k in ('cols', 'rows')),
                 'InvalidTerminalSize', 400)
+    if operation == 'chat.read':
+        require(type(data['after']) is int and 0 <= data['after'] < 2**63 and
+                type(data['limit']) is int and 1 <= data['limit'] <= 100, 'InvalidChatCursor', 400)
+    if operation == 'chat.send':
+        uuid_text(data['turn_id'])
+        require(isinstance(data['text'], str) and len(data['text'].encode()) <= 65536, 'InvalidChatMessage', 400)
+        require(isinstance(data['attachments'], list) and len(data['attachments']) <= 8, 'InvalidAttachment', 400)
+        require(data['text'].strip() or data['attachments'], 'InvalidChatMessage', 400)
+        for attachment in data['attachments']:
+            require(isinstance(attachment, dict) and set(attachment) == {'id','filename','media_type'}, 'InvalidAttachment', 400)
+            attachment_fields(attachment)
+    if operation == 'chat.upload':
+        attachment_fields(data)
+        require(isinstance(data['content'], str) and len(data['content']) <= 11184812, 'InvalidAttachment', 400)
+        try:
+            content = base64.b64decode(data['content'], validate=True)
+        except (ValueError, binascii.Error):
+            require(False, 'InvalidAttachment', 400)
+        require(0 < len(content) <= 8*1024*1024, 'InvalidAttachment', 400)
+    if operation == 'chat.control':
+        require(data['action'] in {'cancel','auth_start','auth_cancel','answer'}, 'InvalidChatControl', 400)
+        require(isinstance(data['data'], dict), 'InvalidChatControl', 400)
+        fields={'cancel':{'turn_id'},'auth_start':set(),'auth_cancel':set(),'answer':{'request_id','answers'}}
+        require(set(data['data'])==fields[data['action']], 'InvalidChatControl', 400)
+        if data['action']=='cancel':
+            uuid_text(data['data'].get('turn_id'))
+        import json
+        require(len(json.dumps(data['data']).encode()) <= 16384, 'InvalidChatControl', 400)
+        if data['action'] == 'answer':
+            uuid_text(data['data'].get('request_id'))
+            answers = data['data'].get('answers')
+            require(isinstance(answers, dict) and len(answers) <= 20 and
+                    all(isinstance(k,str) and isinstance(v,list) and len(v)<=20 and
+                        all(isinstance(s,str) and len(s)<=4096 for s in v) for k,v in answers.items()), 'InvalidChatControl', 400)
+
+
+def attachment_fields(value):
+    uuid_text(value.get('id'))
+    name = value.get('filename')
+    require(isinstance(name,str) and 0 < len(name) <= 255 and
+            not any(ord(c)<32 or c in '/\\' for c in name), 'InvalidAttachment', 400)
+    require(value.get('media_type') in {'image/png','image/jpeg','image/webp','image/gif',
+            'application/pdf','text/plain','text/markdown','application/octet-stream'}, 'InvalidAttachment', 400)

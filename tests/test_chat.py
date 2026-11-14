@@ -1,0 +1,180 @@
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from ocean_node_agent.chat import Chat
+from ocean_node_agent.chat_bridge import Bridge
+from ocean_node_agent.errors import AgentError
+
+
+class DurableChatTests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
+        code='''import sys,json
+print(json.dumps({'kind':'ready','data':{}}),flush=True)
+n=0
+for line in sys.stdin:
+ d=json.loads(line);n+=1
+ print(json.dumps({'kind':'message','turn_id':d.get('turn_id'),'item_id':'reply','text':str(n),'data':{}}),flush=True)
+ print(json.dumps({'kind':'turn_completed','turn_id':d.get('turn_id'),'text':'','data':{'status':'completed'}}),flush=True)
+'''
+        self.chat=Chat([sys.executable,'-u','-c',code],Path(self.temp.name)/'spool')
+        self.addCleanup(self.chat.close)
+
+    def wait(self,count):
+        until=time.monotonic()+5
+        while time.monotonic()<until:
+            events=self.chat.read(0,100)['events']
+            if len(events)>=count:return events
+            time.sleep(.01)
+        self.fail('Spool did not receive events')
+
+    def test_deduplication_and_acknowledgement(self):
+        self.wait(1);id=str(uuid4());message={'op':'send','turn_id':id,'text':'Здравствуйте','attachments':[]}
+        self.assertTrue(self.chat.write(id,message)['accepted'])
+        self.wait(3)
+        self.assertTrue(self.chat.write(id,message)['accepted'])
+        time.sleep(.05)
+        events=self.chat.read(0,100)['events']
+        self.assertEqual([e['text'] for e in events if e['kind']=='message'],['1'])
+        after=events[-1]['sequence']
+        self.assertEqual(self.chat.read(after,100)['events'],[])
+        with self.assertRaises(AgentError):self.chat.read(0,100)
+        with self.assertRaises(AgentError):self.chat.write(id,{**message,'text':'changed'})
+
+    def test_unknown_pending_input_is_not_replayed(self):
+        self.wait(1);id=str(uuid4());message={'op':'send','turn_id':id,'text':'one','attachments':[]}
+        fingerprint=hashlib.sha256(json.dumps(message,ensure_ascii=False).encode()+b'\n').hexdigest()
+        with self.chat.condition,self.chat.db:
+            self.chat.db.execute("INSERT INTO commands VALUES (?,?,'Pending')",(id,fingerprint))
+        with self.assertRaises(AgentError) as error:self.chat.write(id,message)
+        self.assertEqual(error.exception.code,'OutcomeUnknown')
+        self.assertEqual(len(self.chat.read(0,100)['events']),1)
+
+    def test_spool_survives_process_exit(self):
+        self.wait(1)
+        self.chat.process.terminate();self.chat.process.wait();self.chat.reader.join(3)
+        result=Chat.archive(Path(self.temp.name)/'spool',0,100)
+        self.assertFalse(result['alive']);self.assertTrue(result['events'])
+        self.assertEqual((Path(self.temp.name)/'spool/events.db').stat().st_mode&0o777,0o600)
+
+
+class NativeProtocolTests(unittest.TestCase):
+    def bridge(self,agent):
+        bridge=Bridge(agent);bridge.active=str(uuid4());bridge.thread_id='native-thread'
+        bridge.events=[]
+        bridge.emit=lambda kind,**values:bridge.events.append({'kind':kind,**values})
+        bridge.native_write=lambda message:bridge.events.append({'wire':message})
+        bridge.save=lambda:None
+        return bridge
+
+    def test_codex_stream_tool_completion_and_question(self):
+        bridge=self.bridge('codex');turn=bridge.active
+        bridge.codex_event({'method':'item/agentMessage/delta','params':{'itemId':'a','delta':'Привет'}})
+        bridge.codex_event({'method':'item/completed','params':{'item':{'id':'tool','type':'commandExecution','command':'pwd','aggregatedOutput':'/workspace'}}})
+        bridge.codex_event({'id':9,'method':'item/tool/requestUserInput','params':{'questions':[{'id':'q','question':'Как?'}]}})
+        request=next(e['data']['request_id'] for e in bridge.events if e.get('kind')=='question')
+        bridge.control({'action':'answer','request_id':request,'answers':{'q':['Так']}})
+        self.assertEqual(bridge.events[-1]['wire']['result']['answers'],{'q':{'answers':['Так']}})
+        bridge.codex_event({'method':'turn/completed','params':{'turn':{'id':'t','status':'completed'}}})
+        self.assertTrue(any(e.get('kind')=='delta' and e['text']=='Привет' for e in bridge.events))
+        self.assertTrue(any(e.get('kind')=='tool' and e['text']=='/workspace' for e in bridge.events))
+        self.assertIsNone(bridge.active)
+
+    def test_claude_partial_final_and_usage(self):
+        bridge=self.bridge('claude')
+        bridge.claude_event({'type':'stream_event','event':{'type':'message_start','message':{'id':'m'}}})
+        bridge.claude_event({'type':'stream_event','event':{'type':'content_block_delta','index':0,'delta':{'type':'text_delta','text':'Ответ'}}})
+        bridge.claude_event({'type':'assistant','message':{'id':'m','content':[{'type':'text','text':'Ответ целиком'}]}})
+        events=[e for e in bridge.events if e.get('kind') in {'delta','message'}]
+        self.assertEqual(events[0]['item'],events[1]['item'])
+        bridge.claude_event({'type':'result','is_error':False,'result':'Ответ целиком','usage':{'input_tokens':12}})
+        self.assertEqual(len([e for e in bridge.events if e.get('kind')=='message']),1)
+        self.assertIsNone(bridge.active)
+
+    def test_opencode_filters_user_parts_and_streams_assistant(self):
+        bridge=self.bridge('opencode')
+        bridge.opencode_event({'type':'message.updated','properties':{'info':{'sessionID':'native-thread','id':'u','role':'user'}}})
+        bridge.opencode_event({'type':'message.part.updated','properties':{'part':{'sessionID':'native-thread','messageID':'u','id':'up','type':'text','text':'question'}}})
+        self.assertFalse(bridge.events)
+        bridge.opencode_event({'type':'message.updated','properties':{'info':{'sessionID':'native-thread','id':'a','role':'assistant'}}})
+        bridge.opencode_event({'type':'message.part.delta','properties':{'sessionID':'native-thread','messageID':'a','partID':'p','field':'text','delta':'Ответ'}})
+        bridge.opencode_event({'type':'session.idle','properties':{'sessionID':'native-thread'}})
+        self.assertTrue(any(e.get('kind')=='delta' and e['text']=='Ответ' for e in bridge.events))
+        self.assertIsNone(bridge.active)
+
+    def test_cancel_does_not_interrupt_another_turn(self):
+        bridge=self.bridge('codex');bridge.native_turn='active-native-turn'
+        bridge.rpc=lambda *args: self.fail('Wrong turn was cancelled')
+        bridge.control({'action':'cancel','turn_id':str(uuid4())})
+        self.assertFalse(bridge.cancelled)
+
+    def test_claude_image_uses_native_content_block(self):
+        bridge=self.bridge('claude');bridge.active=None
+        id=str(uuid4())
+        with patch('ocean_node_agent.chat_bridge.Path.read_bytes',return_value=b'fixture-image'):
+            bridge.send({'turn_id':str(uuid4()),'text':'Картинка','attachments':[{'id':id,'filename':'image.png','media_type':'image/png'}]})
+        wire=next(e['wire'] for e in bridge.events if 'wire' in e)
+        self.assertEqual(wire['message']['content'][1]['source']['type'],'base64')
+
+
+class ChatProtocolTests(unittest.TestCase):
+    from tests.test_lifecycle import LifecycleTest as Base
+    setUp=Base.setUp
+    request=Base.request
+    call=Base.call
+
+    def test_attachment_mount_access_under_private_service_umask(self):
+        import os
+        previous=os.umask(0o077)
+        try:
+            self.launch()
+        finally:
+            os.umask(previous)
+        root=self.service.root(self.service.registry.get(self.session))
+        self.assertEqual((root/'attachments').stat().st_mode&0o777,0o755)
+        self.assertEqual(root.stat().st_mode&0o777,0o700)
+
+    def launch(self):
+        self.runtime.terminal_images={'codex':{'image':'sha256:'+'a'*64,'version':'0.169.0'}}
+        self.received=[]
+        self.runtime.chat_write=lambda record,operation,message:self.received.append(message) or {'accepted':True}
+        self.runtime.chat_read=lambda record,after,limit,root:{'events':[],'alive':record['state']=='Running','next_sequence':after,'has_more':False}
+        self.runtime.chat_upload=lambda record,data:{'stored':True}
+        result=self.call('session.prepare',{'grant':{'grant_id':self.grant_id,'epoch':self.epoch,'token':'fixture-chat-grant-token','expires_at':time.time()+300,'generation':None},
+            'restore':False,'native_session_id':'native-chat','terminal_agent':'codex','terminal_owner_id':str(uuid4()),'agent_config':'model = "fixture"','session_mode':'chat'})
+        self.assertIn('result',result);self.assertIn('result',self.call('session.start'))
+
+    def test_chat_send_is_idempotent_and_terminal_input_is_rejected(self):
+        self.launch();message={'turn_id':str(uuid4()),'text':'Один раз','attachments':[]}
+        request=self.request('chat.send',message)
+        first=self.service.handle(request);second=self.service.handle(request)
+        self.assertEqual(first,second);self.assertEqual(len(self.received),1)
+        self.assertEqual(self.received[0],{'op':'send',**message})
+        self.assertEqual(self.call('terminal.input',{'content':'G w=='.replace(' ','')})['error']['code'],'UseChat')
+
+    def test_binding_lease_and_stopped_history_are_separate_from_writes(self):
+        self.launch();request=self.request('chat.read',{'after':0,'limit':64});request['epoch']+=1
+        with self.assertRaises(AgentError):self.service.handle(request)
+        self.service.deadlines[self.session]=time.monotonic()-1
+        with self.assertRaises(AgentError):self.call('chat.read',{'after':0,'limit':64})
+        self.service.deadlines[self.session]=time.monotonic()+60
+        self.assertIn('result',self.call('session.terminal_stop'))
+        self.assertIn('result',self.call('chat.read',{'after':0,'limit':64}))
+        self.assertEqual(self.call('chat.send',{'turn_id':str(uuid4()),'text':'late','attachments':[]})['error']['code'],'ChatUnavailable')
+
+    def test_attachment_and_control_fields_cannot_supply_host_paths(self):
+        self.launch()
+        cases=[('chat.upload',{'id':'../outside','filename':'file','media_type':'text/plain','content':'YQ=='}),
+               ('chat.upload',{'id':str(uuid4()),'filename':'../file','media_type':'text/plain','content':'YQ=='}),
+               ('chat.control',{'action':'auth_start','data':{'op':'send'}}),
+               ('chat.control',{'action':'cancel','data':{'turn_id':'not-uuid'}})]
+        for method,data in cases:
+            with self.subTest(method=method),self.assertRaises(AgentError):self.call(method,data)
+        self.assertFalse(self.received)

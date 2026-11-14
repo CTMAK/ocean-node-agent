@@ -106,3 +106,24 @@ def initialize(root, record, content):
     if content is not None:
         validate(record['terminal_agent'], content)
         atomic_write(home / CONFIG_PATHS[record['terminal_agent']], content.encode())
+
+
+def profiles(staging):
+    """Only account-presence metadata for the controller; never return credentials."""
+    from uuid import UUID
+    found=[]
+    root=Path(staging)/'agent-credentials'
+    if not root.is_dir():
+        return found
+    for owner in list(root.iterdir())[:1000]:
+        try:
+            if str(UUID(owner.name))!=owner.name or owner.is_symlink():continue
+        except ValueError:
+            continue
+        for agent,paths in AUTH_PATHS.items():
+            raw=read_native(owner/agent,paths[0])
+            value=json.loads(raw) if raw else {}
+            present=bool(value.get('tokens') or value.get('OPENAI_API_KEY')) if agent=='codex' else bool(value)
+            if present:
+                found.append({'user_id':owner.name,'agent_type':agent})
+    return found

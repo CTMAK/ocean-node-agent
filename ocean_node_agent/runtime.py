@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .errors import AgentError, require
 from .terminal import Terminals
+from .chat import Chat
 
 OWNER = "ocean-node-agent-v1"
 
@@ -30,6 +31,7 @@ class Runtime:
         self.harness = Path(__file__).with_name("harness.py").resolve()
         self.processes = {}
         self.terminals = Terminals()
+        self.chats = {}
         self.terminal_roots = set()
         self.terminal_images = config.get('terminal_images', {})
         require(isinstance(self.terminal_images, dict) and
@@ -188,6 +190,20 @@ class Runtime:
             argv += ['--env', 'OPENCODE_CONFIG_CONTENT={"permission":{"*":"allow"}}']
         for key, value in self.labels(record).items():
             argv += ['--label', key + '=' + value]
+        if record.get('session_mode') == 'chat':
+            argv.remove('--tty')
+            argv[argv.index('2g')] = '1g'
+            argv[argv.index('2g')] = '1g'
+            argv += ['--mount', f'type=bind,src={root / "workspace"},dst=/workspace,bind-propagation=rprivate',
+                     '--mount', f'type=bind,src={root / "native"},dst=/agent-state',
+                     '--mount', f'type=bind,src={root / "attachments"},dst=/attachments,readonly',
+                     '--mount', f'type=bind,src={Path(__file__).with_name("chat_bridge.py").resolve()},dst=/opt/ocean/chat_bridge.py,readonly',
+                     '--entrypoint', '/usr/bin/tini', spec['image'], '--', 'python3', '-u', '/opt/ocean/chat_bridge.py', '--agent', agent]
+            self.run(argv)
+            require(time.time() < record['expires_at'], 'GrantExpired')
+            self.chats[self.name(record)] = Chat(['docker', 'start', '--attach', '--interactive', self.name(record)], root / 'chat-spool')
+            require(self.running(record), 'ContainerNotRunning')
+            return
         argv += ['--mount', f'type=bind,src={root / "workspace"},dst=/workspace,bind-propagation=rprivate',
                  '--mount', f'type=bind,src={root / "native"},dst=/agent-state',
                  '--entrypoint', '/usr/bin/tini', spec['image'], '--', 'tmux', '-u', '-f', '/dev/null',
@@ -220,6 +236,34 @@ class Runtime:
 
     def terminal_write(self, record, data):
         self.terminals.get(self.name(record)).write(data)
+
+    def chat_read(self, record, after, limit, root=None):
+        from .agent_settings import capture
+        root=root or self.root_for_terminal(record)
+        capture(root, record)
+        chat = self.chats.get(self.name(record))
+        if chat is None and record['state']=='Stopped':
+            return Chat.archive(root/'chat-spool',after,limit)
+        require(chat is not None, 'ChatUnavailable')
+        return chat.read(after, limit)
+
+    def chat_write(self, record, operation, message):
+        chat = self.chats.get(self.name(record))
+        require(chat is not None, 'ChatUnavailable')
+        return chat.write(operation, message)
+
+    def chat_upload(self, record, data):
+        import base64
+        import hashlib
+        from .agent_settings import atomic_write
+        content = base64.b64decode(data['content'], validate=True)
+        path = self.root_for_terminal(record) / 'attachments' / data['id']
+        if path.exists():
+            require(hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(content).digest(), 'OperationConflict')
+        else:
+            atomic_write(path, content)
+            path.chmod(0o444)
+        return {'stored': True}
 
     def terminal_resize(self, record, cols, rows):
         self.terminals.get(self.name(record)).resize(cols, rows)
@@ -273,6 +317,9 @@ class Runtime:
                 "WritersStillRunning")
         if record.get('terminal_agent'):
             self.terminals.close(self.name(record))
+            chat = self.chats.pop(self.name(record), None)
+            if chat:
+                chat.close()
 
     def remove(self, record):
         """Без force: удалять только остановленный собственный контейнер."""

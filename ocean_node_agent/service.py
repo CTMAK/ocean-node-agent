@@ -161,7 +161,7 @@ class Service:
             current = self.registry.get(request["session_id"])
             fields = {k: v for k, v in result.get("result", {}).items()
                       if k in {"generation", "durable", "writers_stopped", "state"}}
-            if request["operation"] != "terminal.read" or failed:
+            if request["operation"] not in {"terminal.read", 'chat.read'} or failed:
                 emit(request["operation"], level="ERROR" if failed else "INFO",
                      duration=time.monotonic()-started,
                      code=result.get("error", {}).get("code", "OK"),
@@ -187,6 +187,10 @@ class Service:
                 record = self.bound(request)
                 self.terminal_guard(record)
                 return {'result': self.runtime.terminal_read(record, request['data']['offset'])}
+            if request['operation'] == 'chat.read':
+                record = self.bound(request)
+                self.chat_guard(record, read=True)
+                return {'result': self.runtime.chat_read(record, request['data']['after'], request['data']['limit'], self.root(record))}
             if request["operation"] == "session.status":
                 record = self.bound(request)
                 return {"result": self.public(record)}
@@ -231,12 +235,16 @@ class Service:
             "session.terminal_stop": self.terminal_stop,
             "terminal.input": self.terminal_input,
             "terminal.resize": self.terminal_resize,
+            'chat.send': self.chat_send,
+            'chat.control': self.chat_control,
+            'chat.upload': self.chat_upload,
         }
         return handlers[operation](record, request)
 
     def inventory(self):
         """Authenticated reconciliation snapshot, never a lock release ACK."""
         with self.lock:
+            from .agent_settings import profiles
             endpoint = urlsplit(self.config.get("storage", {}).get("url", ""))
             storage_endpoint = (endpoint.scheme + "://" + endpoint.netloc.split("@")[-1]) if endpoint.hostname else None
             return {"version": 1, "node_id": self.config["node_id"],
@@ -251,6 +259,8 @@ class Service:
                         "terminal_agents": {key: value['version'] for key, value in
                             getattr(self.runtime, 'terminal_images', {}).items()},
                         "terminal_reconnect": True,
+                        'chat_agents': {key: value['version'] for key, value in getattr(self.runtime, 'terminal_images', {}).items()},
+                        'credential_profiles': profiles(self.registry.root),
                         "same_container_resume": False, "lease_update": True,
                         "storage_protocol": "ocean-zfs-rpc-v1",
                         "storage_endpoint": storage_endpoint,
@@ -318,6 +328,8 @@ class Service:
         }
         if terminal_agent:
             record['terminal_agent'] = terminal_agent
+            if data.get('session_mode') == 'chat':
+                record['session_mode'] = 'chat'
             if 'terminal_owner_id' in data:
                 record['terminal_owner_id'] = data['terminal_owner_id']
         self.registry.save(record)
@@ -326,6 +338,11 @@ class Service:
             root.mkdir(mode=0o700, parents=True)
             for name in ("config", "utilities", "workspace"):
                 (root / name).mkdir(mode=0o700)
+            if record.get('session_mode') == 'chat':
+                (root / 'attachments').mkdir(mode=0o755)
+                # systemd UMask=0077 must not prevent container UID 1000 from reading.
+                # The session root remains private; only this RO mount is traversable.
+                (root / 'attachments').chmod(0o755)
             self.storage.authorize(record, root, grant)
             self.storage.projection(record, root)
             restored = self.storage.restore(record, root)
@@ -478,6 +495,7 @@ class Service:
         return self.public(record)
 
     def terminal_guard(self, record):
+        require(record.get('session_mode') != 'chat', 'UseChat')
         require(record.get('terminal_agent') and record['state'] in {'Running', 'Exited'}, 'TerminalUnavailable')
         require(time.monotonic() < self.deadlines.get(record['session_id'], 0)
                 and time.time() < record['expires_at'], 'GrantExpired')
@@ -507,6 +525,31 @@ class Service:
             self.leases.pop(record['session_id'], None)
             self.unsafe.pop(record['session_id'], None)
         return {**self.public(record), 'staging_preserved': True}
+
+    def chat_guard(self, record, read=False):
+        if read and record.get('session_mode')=='chat' and record['state']=='Stopped':
+            return  # Private event spool only; no Storage access or process start.
+        require(record.get('session_mode') == 'chat' and record['state'] in {'Running','Exited'}, 'ChatUnavailable')
+        require(time.monotonic() < self.deadlines.get(record['session_id'],0)
+                and time.time() < record['expires_at'], 'GrantExpired')
+
+    def chat_send(self, record, request):
+        self.chat_guard(record)
+        self.guard(record)
+        require(record['state'] == 'Running', 'ChatUnavailable')
+        root = self.root(record) / 'attachments'
+        require(all((root / attachment['id']).is_file() for attachment in request['data']['attachments']), 'AttachmentNotFound')
+        return self.runtime.chat_write(record, request['operation_id'], {'op':'send', **request['data']})
+
+    def chat_control(self, record, request):
+        self.chat_guard(record)
+        self.guard(record)
+        return self.runtime.chat_write(record, request['operation_id'], {'op':'control', 'action':request['data']['action'], **request['data']['data']})
+
+    def chat_upload(self, record, request):
+        self.chat_guard(record)
+        self.guard(record)
+        return self.runtime.chat_upload(record, request['data'])
 
     def terminal_stop_absent(self, request):
         # prepare persists a session record before creating any runtime resources.
