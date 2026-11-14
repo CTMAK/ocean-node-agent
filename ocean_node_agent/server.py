@@ -29,9 +29,10 @@ def common_name(certificate):
 def load_config(path):
     """Fail closed, если Node настроен на административный Storage cert."""
     config = json.loads(Path(path).read_text())
-    require(set(config) - {"max_sessions", "terminal_images", "terminal_network"} == {"node_id", "listen", "port", "state_root", "image",
+    require(set(config) - {"max_sessions", "terminal_images", "terminal_network", "hide_host_metrics"} == {"node_id", "listen", "port", "state_root", "image",
                             "tls", "backend_cn", "storage"},
             "InvalidConfig", 400)
+    require(type(config.get('hide_host_metrics',False)) is bool, 'InvalidResourceIsolation',400)
     require(type(config.get("max_sessions", 1)) is int and 1 <= config.get("max_sessions", 1) <= 1024, "InvalidCapacity", 400)
     require(config["node_id"].startswith("ocean-node-"), "InvalidNode", 400)
     require(set(config["storage"]) == {"url", "ca", "cert", "key"},

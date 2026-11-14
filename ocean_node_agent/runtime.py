@@ -43,6 +43,8 @@ class Runtime:
                     and isinstance(spec['version'], str) and len(spec['version']) <= 64,
                     'PinnedImageRequired', 400)
         self.terminal_network = config.get('terminal_network', 'none')
+        self.hide_host_metrics = config.get('hide_host_metrics', False)
+        require(type(self.hide_host_metrics) is bool, 'InvalidResourceIsolation', 400)
         require(self.terminal_network in {'none', 'bridge'}, 'InvalidTerminalNetwork', 400)
         self.control_lock = threading.RLock()
 
@@ -99,6 +101,11 @@ class Runtime:
     def ready(self):
         """Не скачивать образы автоматически; требовать локальный digest."""
         self.run(["docker", "info", "--format", "{{.ServerVersion}}"])
+        if self.hide_host_metrics:
+            from . import resource_view
+            try:resource_view.ready()
+            except (OSError,RuntimeError):raise AgentError('ResourceIsolationUnavailable',503) from None
+            require(resource_view.RUNTIME in json.loads(self.run(['docker','info','--format','{{json .Runtimes}}'])), 'ResourceIsolationUnavailable',503)
         self.run(["docker", "image", "inspect", self.image])
         for spec in self.terminal_images.values():
             value = json.loads(self.run(['docker', 'image', 'inspect', spec['image']]))[0]
@@ -186,6 +193,12 @@ class Runtime:
                 '--memory', '2g', '--memory-swap', '2g', '--pids-limit', '256',
                 '--log-driver', 'none', '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=268435456,mode=1777',
                 '--workdir', '/workspace', '--env', 'TERM=xterm-256color', '--env', 'COLORTERM=truecolor']
+        argv += ['--env','OCEAN_SESSION_EPOCH='+str(record['epoch'])]
+        if record.get('native_resumed'):argv += ['--env','OCEAN_RESUMING=1']
+        if self.hide_host_metrics:
+            from . import resource_view
+            try:argv += resource_view.docker_args(record)
+            except (OSError,RuntimeError):raise AgentError('ResourceIsolationUnavailable',503) from None
         if agent == 'opencode':
             argv += ['--env', 'OPENCODE_CONFIG_CONTENT={"permission":{"*":"allow"}}']
         for key, value in self.labels(record).items():
@@ -202,6 +215,10 @@ class Runtime:
             self.run(argv)
             require(time.time() < record['expires_at'], 'GrantExpired')
             self.chats[self.name(record)] = Chat(['docker', 'start', '--attach', '--interactive', self.name(record)], root / 'chat-spool')
+            deadline=time.monotonic()+10
+            while not self.running(record) and time.monotonic()<deadline:
+                if self.chats[self.name(record)].process.poll() is not None:break
+                time.sleep(.1)
             require(self.running(record), 'ContainerNotRunning')
             return
         argv += ['--mount', f'type=bind,src={root / "workspace"},dst=/workspace,bind-propagation=rprivate',

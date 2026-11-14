@@ -1,0 +1,35 @@
+{
+  "results": [
+    {
+      "agent": "codex",
+      "text": true,
+      "image": true,
+      "native_tool_execution": true,
+      "cancel": true,
+      "model_switch_same_thread": true,
+      "native_question_answer": false,
+      "inference": "deterministic upstream fixture"
+    },
+    {
+      "agent": "claude",
+      "text": true,
+      "image": true,
+      "native_tool_execution": true,
+      "cancel": true,
+      "model_switch_same_thread": true,
+      "native_question_answer": true,
+      "inference": "deterministic upstream fixture"
+    },
+    {
+      "agent": "opencode",
+      "text": true,
+      "image": true,
+      "native_tool_execution": true,
+      "cancel": true,
+      "model_switch_same_thread": true,
+      "native_question_answer": true,
+      "inference": "deterministic upstream fixture"
+    }
+  ],
+  "provider_inference_performed": false
+}

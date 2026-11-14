@@ -303,8 +303,15 @@ class Service:
     def prepare(self, request):
         """Сохранить intent до mount; не перезаписывать recovery staging."""
         previous = self.registry.get(request["session_id"])
+        resume=request['data'].get('from_epoch')
+        if resume is not None:
+            require(previous is not None and previous['state']=='Stopped' and previous.get('session_mode')=='chat'
+                    and previous['epoch']==resume and request['epoch']==resume+1
+                    and previous.get('terminal_owner_id')==request['data'].get('terminal_owner_id')
+                    and previous.get('terminal_agent')==request['data'].get('terminal_agent')
+                    and previous['native_session_id']==request['data']['native_session_id'], 'NativeResumeUnavailable')
         if previous:
-            require(previous["state"] == "Finished", "LocalRecoveryRequired")
+            require(previous["state"] == "Finished" or resume is not None, "LocalRecoveryRequired")
             require(request["epoch"] > previous["epoch"], "EpochConflict")
         require(sum(r["state"] not in {"Finished", "Stopped", "RecoveryRequired"} for r in self.registry.all()) <
                 self.config.get("max_sessions", 1), "CapacityExceeded")
@@ -332,6 +339,9 @@ class Service:
                 record['session_mode'] = 'chat'
             if 'terminal_owner_id' in data:
                 record['terminal_owner_id'] = data['terminal_owner_id']
+            if resume is not None:
+                record['native_resumed']=True
+                record['resume_source_epoch']=resume
         self.registry.save(record)
         root = self.root(record)
         try:
@@ -348,7 +358,10 @@ class Service:
             restored = self.storage.restore(record, root)
             require(restored["generation"] == grant["generation"],
                     "GenerationChanged")
-            if data["restore"]:
+            if resume is not None:
+                from .native_resume import move_state
+                move_state(self.root(previous),root)
+            elif data["restore"]:
                 native.restore(root / "native", restored, session,
                                data["native_session_id"], record["epoch"])
             elif terminal_agent:

@@ -54,6 +54,8 @@ class Bridge:
         temporary.replace(self.state_file)
 
     def emit(self, kind, *, turn=None, item=None, text='', data=None):
+        if kind=='ready':
+            data={**(data or {}),'epoch':int(os.environ.get('OCEAN_SESSION_EPOCH','1'))}
         event = {'kind': kind, 'turn_id': turn or self.active, 'item_id': clip(item, 256),
                  'text': clip(text), 'data': data or {}}
         with self.output_lock:
@@ -367,6 +369,8 @@ class Bridge:
             try:
                 self.http('/session/'+self.thread_id)
             except RuntimeError:
+                if os.environ.get('OCEAN_RESUMING')=='1':
+                    raise RuntimeError('Сохранённый диалог OpenCode недоступен; история Ocean сохранена') from None
                 self.thread_id = None
         if not self.thread_id:
             self.thread_id = self.http('/session', {'title': 'Ocean'})['id']

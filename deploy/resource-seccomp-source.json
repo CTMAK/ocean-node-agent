@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/moby/profiles",
+  "commit": "f862455628f78f84c937e967e4a03902fb1dee11",
+  "upstream_file": "seccomp/default.json",
+  "upstream_sha256": "3320527d4568265ac97a077609b1bfd4cfd0d789eeb9239b7e094b1526675406",
+  "license": "Apache-2.0",
+  "modification": "Deny sysinfo; preserve the default deny policy and remaining upstream rules"
+}

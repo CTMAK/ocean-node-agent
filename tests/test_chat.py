@@ -213,3 +213,32 @@ class ChatProtocolTests(unittest.TestCase):
         for method,data in cases:
             with self.subTest(method=method),self.assertRaises(AgentError):self.call(method,data)
         self.assertFalse(self.received)
+
+
+class NativeResumeProtocolTests(unittest.TestCase):
+    setUp=ChatProtocolTests.setUp
+    request=ChatProtocolTests.request
+    call=ChatProtocolTests.call
+    launch=ChatProtocolTests.launch
+    def resume_input(self,owner):
+        return {'grant':{'grant_id':self.grant_id,'epoch':self.epoch,'token':'fixture-chat-grant-token','expires_at':time.time()+300,'generation':None},
+                'restore':False,'native_session_id':'native-chat','terminal_agent':'codex','terminal_owner_id':owner,
+                'agent_config':None,'session_mode':'chat','from_epoch':1}
+
+    def test_stopped_native_state_moves_with_spool_and_binding(self):
+        self.launch();old=self.service.root(self.service.registry.get(self.session));owner=self.service.registry.get(self.session)['terminal_owner_id']
+        (old/'chat-spool').mkdir();(old/'chat-spool/events.db').write_bytes(b'host-owned spool fixture')
+        (old/'native/thread-marker').write_text('saved-native-thread')
+        self.assertIn('result',self.call('session.terminal_stop'))
+        self.epoch=2;self.grant_id=uuid4().hex
+        result=self.call('session.prepare',self.resume_input(owner));self.assertIn('result',result)
+        current=self.service.registry.get(self.session);new=self.service.root(current)
+        self.assertTrue(current['native_resumed']);self.assertEqual((new/'native/thread-marker').read_text(),'saved-native-thread')
+        self.assertTrue((new/'chat-spool/events.db').is_file());self.assertFalse((old/'native').exists())
+        self.assertIn('result',self.call('session.start'))
+
+    def test_native_resume_cannot_change_owner(self):
+        self.launch();old=self.service.root(self.service.registry.get(self.session))
+        self.call('session.terminal_stop');self.epoch=2;self.grant_id=uuid4().hex
+        self.assertEqual(self.call('session.prepare',self.resume_input(str(uuid4())))['error']['code'],'NativeResumeUnavailable')
+        self.assertEqual(self.service.registry.get(self.session)['epoch'],1);self.assertTrue((old/'native').exists())

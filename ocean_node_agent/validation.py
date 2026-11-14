@@ -86,6 +86,10 @@ def envelope(request, node_id):
         if 'session_mode' in data:
             expected = expected | {'session_mode'}
             require(data['session_mode'] == 'chat' and 'terminal_owner_id' in data, 'InvalidChatMode', 400)
+        if 'from_epoch' in data:
+            expected=expected|{'from_epoch'}
+            require(data.get('session_mode')=='chat' and not data['restore'] and type(data['from_epoch']) is int
+                    and 0<data['from_epoch']<request['epoch'], 'InvalidNativeResume',400)
         if 'terminal_owner_id' in data or 'agent_config' in data:
             expected = expected | {'terminal_owner_id', 'agent_config'}
             uuid_text(data.get('terminal_owner_id'))

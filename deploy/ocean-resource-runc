@@ -1,0 +1,5 @@
+#!/usr/bin/python3
+import sys
+sys.path.insert(0,'/opt/ocean-node-agent')
+from ocean_node_agent.resource_view import run_runc
+run_runc()

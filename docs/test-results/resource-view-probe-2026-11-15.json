@@ -1,0 +1,26 @@
+{
+  "meminfo": [
+    "MemTotal:        1048576 kB",
+    "MemFree:         1043340 kB",
+    "MemAvailable:    1043340 kB",
+    "Buffers:               0 kB"
+  ],
+  "zoneinfo_masked": true,
+  "pressure_masked": true,
+  "cpu_count": 1,
+  "affinity": [
+    0
+  ],
+  "sysconf_pages": 0,
+  "sysinfo_result": -1,
+  "sysinfo_errno": 1,
+  "uptime": "0.15 0.15\n",
+  "loadavg": "0.00 0.00 0.00 0/1 1521406\n",
+  "cpu_sysfs": [
+    "cpu0",
+    "offline",
+    "online",
+    "possible",
+    "present"
+  ]
+}

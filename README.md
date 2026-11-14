@@ -114,3 +114,10 @@ OpenCode serve REST/SSE. По одной независимой CLI/container н
 `sudo PYTHONPATH=.:/opt/ocean-zfs python3 -m tests.chat_native_vm` запускает
 настоящие CLI против тестового HTTP upstream: текст, image, shell tool и cancel.
 Это проверка native протоколов; реальные модели не вызываются.
+
+## Изоляция ресурсной статистики
+
+`hide_host_metrics: true` включает LXCFS, отдельный OCI runtime и seccomp запрет
+прямого sysinfo. Контейнер видит свои лимиты памяти/CPU и обобщённую CPU топологию.
+[Установка, гарантии и результаты](docs/resource-view.md). CLI sandbox остаётся
+выключенной; настройки внешнего контейнера применяются при его создании.

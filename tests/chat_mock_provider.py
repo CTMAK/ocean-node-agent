@@ -43,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
         tools=body.get('tools',[])
         names=[t.get('name') or t.get('function',{}).get('name') for t in tools if isinstance(t,dict)]
         self.question='QUESTION_TEST' in serialized and not Handler.question_issued
-        Handler.requests.append({'path':self.path,'image':any(s in serialized for s in ['input_image','image_url','"type": "image"']), 'tools':names,'model':body.get('model')})
+        Handler.requests.append({'path':self.path,'image':any(s in serialized for s in ['input_image','image_url','"type": "image"']), 'tools':names,'model':body.get('model'),'history_probe':'Native chat fixture text' in serialized})
         if path.endswith('count_tokens'):
             self.reply(200,{'input_tokens':50});return
         tool='TOOL_TEST' in serialized and not Handler.tool_issued

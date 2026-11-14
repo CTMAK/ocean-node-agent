@@ -6,6 +6,7 @@ from ocean_node_agent.agent_settings import initialize
 from tests.chat_mock_provider import start,Handler,ANSWER
 
 config=json.load(open(os.environ.get('OCEAN_NODE_CONFIG','/etc/ocean-node-agent/agent.json')));config['node_id']='chat-native-probe-'+uuid.uuid4().hex
+if os.environ.get('OCEAN_RESOURCE_VIEW')=='1':config['hide_host_metrics']=True
 server=start();results=[]
 import struct,zlib
 def chunk(kind,data):return struct.pack('!I',len(data))+kind+data+struct.pack('!I',zlib.crc32(kind+data)&0xffffffff)
@@ -86,7 +87,25 @@ try:
     cancelled=next(v for v in events if v['kind']=='turn_completed' and v.get('turn_id')==cancel_turn)
     assert cancelled['data']['status']=='cancelled',agent+' cancellation failed'
     print('PASS native',agent,'cancel',flush=True)
-    results.append({'agent':agent,'text':True,'image':True,'native_tool_execution':True,'cancel':True,'model_switch_same_thread':True,'native_question_answer':question_checked,'inference':'deterministic upstream fixture'})
+    if os.environ.get('OCEAN_TEST_RESUME')=='1':
+     from ocean_node_agent.native_resume import move_state
+     previous_thread=json.loads((root/'native/ocean-chat-state.json').read_text())['thread_id']
+     runtime.remove(record);old=root
+     record={**record,'epoch':2,'grant_id':uuid.uuid4().hex,'native_resumed':True}
+     root=old.parent/'2';root.mkdir();(root/'attachments').mkdir();os.rename(old/'workspace',root/'workspace')
+     move_state(old,root);runtime.prepare_access(record,root);before=offset
+     runtime._start_terminal(record,root)
+     wait(lambda e:any(v['kind']=='ready' and v['data'].get('epoch')==2 for v in e))
+     ready=next(v for v in events if v['kind']=='ready' and v['data'].get('epoch')==2)
+     assert ready['data']['thread_id']==previous_thread and ready['sequence']>before,agent+' native conversation was replaced'
+     resumed=str(uuid.uuid4());requests_before=len(Handler.requests)
+     runtime.chat_write(record,resumed,{'op':'send','turn_id':resumed,'text':'Continue after reopening saved session','attachments':[]})
+     wait(lambda e:any(v['kind']=='turn_completed' and v.get('turn_id')==resumed for v in e))
+     finished=next(v for v in events if v['kind']=='turn_completed' and v.get('turn_id')==resumed)
+     assert finished['data']['status']=='completed',(agent,finished,events[-4:])
+     assert any(r.get('history_probe') for r in Handler.requests[requests_before:]),agent+' earlier conversation missing from resumed request'
+     print('PASS native',agent,'resume same UUID/native thread/context/spool',flush=True)
+    results.append({'agent':agent,'text':True,'image':True,'native_tool_execution':True,'cancel':True,'model_switch_same_thread':True,'resume_same_native_thread':os.environ.get('OCEAN_TEST_RESUME')=='1','native_question_answer':question_checked,'inference':'deterministic upstream fixture'})
    finally:runtime.remove(record)
  result={'results':results,'provider_inference_performed':False};Path('/tmp/ocean-chat-native-results.json').write_text(json.dumps(result,indent=2));print(json.dumps(result),flush=True)
 finally:server.shutdown();server.server_close()

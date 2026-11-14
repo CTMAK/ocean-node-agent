@@ -15,5 +15,6 @@
     "ca": "/etc/ocean-zfs/pki/ca.crt",
     "cert": "/etc/ocean-zfs/clients/node.crt",
     "key": "/etc/ocean-zfs/clients/node.key"
-  }
+  },
+  "hide_host_metrics": true
 }

@@ -23,6 +23,8 @@ def main():
     from ocean_node_agent.runtime import Runtime
     from ocean_zfs.client import Client
     config = load_config(args.config)
+    if config.get('hide_host_metrics'):
+        subprocess.run([sys.executable,str(source/'deploy/resource-view.py')],check=True)
     forbidden = ("backend.json", "backend.crt", "backend.key")
     client_root = Path(config["storage"]["cert"]).parent
     if any((client_root / name).exists() for name in forbidden):
