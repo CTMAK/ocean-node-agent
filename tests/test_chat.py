@@ -305,3 +305,14 @@ class OpenCodeAccountModelsTests(unittest.TestCase):
         sent=[];bridge.http=lambda path,body:sent.append(body)
         bridge.send({'turn_id':str(uuid4()),'text':'Hello','attachments':[]})
         self.assertEqual(sent[0]['model'],{'providerID':'openai','modelID':'gpt-codex'})
+
+    def test_opencode_native_device_code_can_have_five_characters_per_group(self):
+        bridge=Bridge('opencode');bridge.events=[]
+        bridge.emit=lambda kind,**values:bridge.events.append({'kind':kind,**values})
+        def http(path,body=None,**kwargs):
+            if path=='/provider/auth':return {'openai':[{'type':'oauth','label':'ChatGPT Device Code'}]}
+            if path.endswith('/authorize'):return {'method':'auto','url':'https://auth.openai.com/codex/device','instructions':'Enter code: ABCDE-FGHI'}
+            return False
+        bridge.http=http
+        bridge.control({'action':'auth_start'})
+        self.assertTrue(any(e.get('data',{}).get('user_code')=='ABCDE-FGHI' for e in bridge.events))

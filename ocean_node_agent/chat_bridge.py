@@ -675,7 +675,7 @@ class Bridge:
             if result.get('method')!='auto':
                 raise RuntimeError('Этот способ входа требует другого интерфейса. Используйте API-ключ.')
             instructions=clip(result.get('instructions'),2048)
-            code=re.search(r'\b[A-Z0-9]{4}-[A-Z0-9]{4}\b',instructions)
+            code=re.search(r'\b[A-Z0-9]{3,8}-[A-Z0-9]{3,8}\b',instructions)
             self.auth_generation=getattr(self,'auth_generation',0)+1
             generation=self.auth_generation
             self.emit('auth',data={'logged_in':False,'device_login':True,'url':result.get('url'),
