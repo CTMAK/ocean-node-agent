@@ -242,3 +242,66 @@ class NativeResumeProtocolTests(unittest.TestCase):
         self.call('session.terminal_stop');self.epoch=2;self.grant_id=uuid4().hex
         self.assertEqual(self.call('session.prepare',self.resume_input(str(uuid4())))['error']['code'],'NativeResumeUnavailable')
         self.assertEqual(self.service.registry.get(self.session)['epoch'],1);self.assertTrue((old/'native').exists())
+
+class ClaudeAccountTests(unittest.TestCase):
+    def test_native_login_code_is_private_and_sdk_restarts_on_same_thread(self):
+        import os
+        import subprocess
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);binary=root/'claude'
+            binary.write_text('''#!/usr/bin/env python3
+import json,sys
+if sys.argv[1:]==['auth','login','--claudeai']:
+ print('https://claude.com/oauth/authorize?state=fixture',flush=True)
+ code=input('Paste code here: ')
+ sys.exit(0 if code=='one-time-secret' else 1)
+if sys.argv[1:]==['auth','status']:
+ print(json.dumps({'loggedIn':True,'authMethod':'claude.ai'}))
+''')
+            binary.chmod(0o700)
+            bridge=Bridge('claude');bridge.thread_id='same-conversation';bridge.claude_has_session=True
+            bridge.events=[];bridge.emit=lambda kind,**values:bridge.events.append({'kind':kind,**values})
+            bridge.process=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
+            process=bridge.process
+            restarted=[];bridge.claude_start=lambda:restarted.append(bridge.thread_id)
+            settings=root/'.claude/settings.json';settings.parent.mkdir();settings.write_text(json.dumps({'env':{'ANTHROPIC_API_KEY':'old-api-key','CUSTOM':'keep'},'model':'custom','language':'ru'}))
+            try:
+                with patch.dict(os.environ,{'PATH':directory+os.pathsep+os.environ['PATH']}),patch.object(Path,'home',return_value=root):
+                    bridge.control({'action':'auth_start'})
+                    until=time.monotonic()+5
+                    while not any(e.get('data',{}).get('requires_code') for e in bridge.events) and time.monotonic()<until:time.sleep(.01)
+                    self.assertTrue(any(e.get('data',{}).get('requires_code') for e in bridge.events))
+                    bridge.control({'action':'auth_code','code':'one-time-secret'})
+                    while bridge.auth_pending and time.monotonic()<until:time.sleep(.01)
+                self.assertEqual(restarted,['same-conversation'])
+                self.assertTrue(any(e.get('data',{}).get('logged_in') for e in bridge.events))
+                self.assertNotIn('one-time-secret',json.dumps(bridge.events))
+                self.assertEqual(json.loads(settings.read_text()),{'env':{'CUSTOM':'keep'},'language':'ru'})
+                self.assertFalse(bridge.closed.is_set())
+            finally:
+                if process.poll() is None:process.terminate();process.wait()
+                process.stdin.close();process.stdout.close()
+
+    def test_code_requires_pending_login_and_rejects_terminal_controls(self):
+        bridge=Bridge('claude')
+        with self.assertRaises(RuntimeError):bridge.control({'action':'auth_code','code':'secret'})
+        bridge.auth_pending=True;bridge.auth_fd=1
+        for code in ('bad\ncode','\x1b','x'*2049):
+            with self.subTest(code_length=len(code)),self.assertRaises(RuntimeError):bridge.control({'action':'auth_code','code':code})
+
+
+class OpenCodeAccountModelsTests(unittest.TestCase):
+    def test_account_login_replaces_custom_default_and_uses_openai_for_next_message(self):
+        bridge=Bridge('opencode');bridge.thread_id='conversation';bridge.save=lambda:None
+        bridge.events=[];bridge.emit=lambda kind,**values:bridge.events.append({'kind':kind,**values})
+        def get(path,**kwargs):
+            if path=='/config':return {'model':'custom/qwen'}
+            return {'connected':['custom','openai'],'default':{'openai':'gpt-codex'},'all':[
+                {'id':'custom','models':{'qwen':{'name':'Qwen'}}},
+                {'id':'openai','models':{'gpt-codex':{'name':'Codex'}}}]}
+        bridge.http=get
+        bridge.opencode_models(prefer_openai=True)
+        self.assertEqual(bridge.account_model,'openai/gpt-codex')
+        sent=[];bridge.http=lambda path,body:sent.append(body)
+        bridge.send({'turn_id':str(uuid4()),'text':'Hello','attachments':[]})
+        self.assertEqual(sent[0]['model'],{'providerID':'openai','modelID':'gpt-codex'})

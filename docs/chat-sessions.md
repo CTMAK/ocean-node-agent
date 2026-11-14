@@ -50,3 +50,20 @@ request binding. Каталоги и события не содержат provid
 против локальной HTTP fixture. Claude и OpenCode запросили и получили реальные
 native структурированные ответы. Codex question/reply проверен adapter unit test.
 Документация Backend: docs/models-questions.md.
+
+## Account login (15.11.2026)
+
+Claude uses a separate `claude auth login --claudeai` PTY process in the same private
+HOME. Only the authorization URL/status are emitted. A bounded printable one-time
+code arrives via `chat.control/auth_code`; it is never emitted as an event or stored
+as a command body. Echo is disabled. Success is checked with native auth status,
+then the idle stream-json SDK restarts with the same conversation ID. Reader
+process generations prevent the intentional old process exit from closing the bridge.
+Cancel/timeout cleans up the login child and keeps the SDK running.
+
+OpenCode's existing OpenAI device OAuth is now the default account option in Ocean.
+After success its native connected-provider catalog supplies the account default
+model; explicit per-message selections still override it. The account model is part
+of durable native bridge state and is sent to Backend for future-session config.
+Subscription access still depends on the account/provider. No real user's OAuth
+callback is completed in automated tests.

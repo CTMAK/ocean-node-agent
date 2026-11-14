@@ -158,12 +158,15 @@ def envelope(request, node_id):
             require(False, 'InvalidAttachment', 400)
         require(0 < len(content) <= 8*1024*1024, 'InvalidAttachment', 400)
     if operation == 'chat.control':
-        require(data['action'] in {'cancel','auth_start','auth_cancel','answer'}, 'InvalidChatControl', 400)
+        require(data['action'] in {'cancel','auth_start','auth_cancel','auth_code','answer'}, 'InvalidChatControl', 400)
         require(isinstance(data['data'], dict), 'InvalidChatControl', 400)
-        fields={'cancel':{'turn_id'},'auth_start':set(),'auth_cancel':set(),'answer':{'request_id','answers'}}
+        fields={'cancel':{'turn_id'},'auth_start':set(),'auth_cancel':set(),'auth_code':{'code'},'answer':{'request_id','answers'}}
         require(set(data['data'])==fields[data['action']], 'InvalidChatControl', 400)
         if data['action']=='cancel':
             uuid_text(data['data'].get('turn_id'))
+        if data['action']=='auth_code':
+            code=data['data']['code']
+            require(isinstance(code,str) and 0<len(code)<=2048 and all(32<=ord(c)<=126 for c in code), 'InvalidChatControl', 400)
         import json
         require(len(json.dumps(data['data']).encode()) <= 16384, 'InvalidChatControl', 400)
         if data['action'] == 'answer':
