@@ -47,7 +47,7 @@ read-only root filesystem, запись workspace и state, отсутствие
 sudo docker run --rm --pull never --network none --read-only \
   --cap-drop ALL --security-opt no-new-privileges:true \
   --memory 2g --memory-swap 2g --cpus 1 --pids-limit 256 \
-  --tmpfs /tmp:rw,nosuid,nodev,size=268435456,mode=1777 \
+  --tmpfs /tmp:rw,exec,nosuid,nodev,size=268435456,mode=1777 \
   --mount type=volume,src=ocean-codex-session-001-state,dst=/agent-state \
   --mount type=volume,src=ocean-codex-session-001-workspace,dst=/workspace \
   ocean/agent-codex:0.169.0 --version
@@ -77,7 +77,7 @@ sudo docker compose -p ocean-opencode-session-003 --profile opencode run --rm op
 - `/agent-state/home` — HOME, настройки, история и возможные login credentials;
 - `/agent-state/cache` — кэш;
 - `/tmp` — ограниченный tmpfs;
-- git, ripgrep, Python 3.11 и Node.js 24 — общие инструменты.
+- git, ripgrep, Python 3.11, Node.js 24, tmux и procps — инструменты окружения.
 
 Состояние остаётся в volume после `run --rm`. `down -v` удаляет данные этого
 Compose project и не требуется для обычного завершения сессии. Не передавайте
@@ -112,19 +112,23 @@ sudo --preserve-env=ANTHROPIC_API_KEY docker compose \
 и настраивается provider. Model requests в отчёте подготовки не заявляются.
 Онлайн-режим не включает флаги обхода подтверждений или sandbox агента.
 
-## Что ещё нужно подключить
+## Подключение к Node и Backend
 
-Существующая служба Node на 9443 продолжает выполнять `ocean-test/test-v1`.
-Она пока не выбирает эти образы, не вызывает настоящие CLI через `session.turn`
-и не сохраняет их native sessions. Backend также пока не принимает выбор CLI.
-Новые образы нельзя просто подставить в `examples/agent.json`: текущий runtime
-ждёт Python test harness и проверяет его точный формат файлов/ответа.
+Node поддерживает `terminal-v1`: постоянный PTY, tmux и выбор образа по
+административному реестру pinned image IDs. Backend сохраняет UUID, тему,
+каталог, пользователя через проект и предоставляет браузерный WebSocket.
+Протокол и ограничения — [терминальные сессии](../../docs/terminal-sessions.md).
 
-Следующий этап: явный реестр адаптеров; выбор agent/version в Backend и grants;
-неинтерактивный протокол turns/events/permissions; выдача пользовательских
-credentials; сетевые правила; проверка quiesce, checkpoint и resume отдельно
-для каждого формата состояния. Новые агенты не объявляются ready в inventory
-до успешной реализации и испытания этих контрактов.
+Нельзя подменять основной `image` test-v1 этими образами. Для CLI используется
+отдельный `terminal_images` registry. Обычный entrypoint образа по умолчанию
+печатает help; Node явно запускает интерактивный CLI внутри tmux. `procps`
+нужен, в частности, для pid-managed app server текущего Codex CLI.
+
+Эти standalone Compose volumes не получают автоматический ZFS checkpoint.
+Node terminal mode отдельно подключает scoped FUSE workspace. Native
+conversation export/resume после stop/restart, model inference и пользовательские
+OAuth/API sign-ins требуют отдельных испытаний. Флаги обхода подтверждений
+и sandbox CLI автоматически не включаются.
 
 ## Источники установки
 

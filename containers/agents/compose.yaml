@@ -13,7 +13,7 @@ x-runtime: &runtime
   tty: true
   restart: "no"
   tmpfs:
-    - /tmp:rw,nosuid,nodev,size=268435456,mode=1777
+    - /tmp:rw,exec,nosuid,nodev,size=268435456,mode=1777
   command: ["--help"]
 
 services:

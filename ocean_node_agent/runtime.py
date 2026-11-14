@@ -1,6 +1,9 @@
 """Управлять только собственными Docker resources через фиксированные argv."""
 
 import json
+import http.client
+import socket
+from urllib.parse import quote
 import os
 import re
 import subprocess
@@ -10,6 +13,7 @@ import time
 from pathlib import Path
 
 from .errors import AgentError, require
+from .terminal import Terminals
 
 OWNER = "ocean-node-agent-v1"
 
@@ -24,6 +28,19 @@ class Runtime:
                 "PinnedImageRequired", 400)
         self.harness = Path(__file__).with_name("harness.py").resolve()
         self.processes = {}
+        self.terminals = Terminals()
+        self.terminal_roots = set()
+        self.terminal_images = config.get('terminal_images', {})
+        require(isinstance(self.terminal_images, dict) and
+                set(self.terminal_images) <= {'codex', 'claude', 'opencode'}, 'InvalidTerminalImages', 400)
+        for spec in self.terminal_images.values():
+            require(isinstance(spec, dict) and set(spec) == {'image', 'version'}
+                    and isinstance(spec['image'], str)
+                    and re.fullmatch(r'sha256:[0-9a-f]{64}', spec['image'])
+                    and isinstance(spec['version'], str) and len(spec['version']) <= 64,
+                    'PinnedImageRequired', 400)
+        self.terminal_network = config.get('terminal_network', 'none')
+        require(self.terminal_network in {'none', 'bridge'}, 'InvalidTerminalNetwork', 400)
         self.control_lock = threading.RLock()
 
     @staticmethod
@@ -80,6 +97,9 @@ class Runtime:
         """Не скачивать образы автоматически; требовать локальный digest."""
         self.run(["docker", "info", "--format", "{{.ServerVersion}}"])
         self.run(["docker", "image", "inspect", self.image])
+        for spec in self.terminal_images.values():
+            value = json.loads(self.run(['docker', 'image', 'inspect', spec['image']]))[0]
+            require(value['Config']['User'] in {'node', '1000', '1000:1000'}, 'NonRootImageRequired', 503)
         require(Path("/dev/fuse").exists(), "FuseUnavailable", 503)
         return True
 
@@ -89,11 +109,16 @@ class Runtime:
         return subprocess.Popen(argv, stdout=log, stderr=log)
 
     def prepare_access(self, record, root):
-        """Docker v0.1 использует root-owned staging без смены владельцев."""
+        """Map only terminal workspace identity; never chown remote project files."""
+        if record.get('terminal_agent'):
+            self.terminal_roots.add(str(root))
+            os.chown(root / 'native', 1000, 1000)
 
     def fuse_command(self, root):
         """Запускать существующий клиент без изменения файлового транспорта."""
-        return [sys.executable, "-m", "ocean_zfs.mount", "--config",
+        module = 'ocean_node_agent.fuse_identity' if str(root) in self.terminal_roots else 'ocean_zfs.mount'
+        extra = ['--uid', '1000', '--gid', '1000'] if str(root) in self.terminal_roots else []
+        return [sys.executable, "-m", module, *extra, "--config",
                 str(root / "mount.json"), "--allow-other",
                 str(root / "workspace")]
 
@@ -105,6 +130,8 @@ class Runtime:
     def _start(self, record, root):
         """Создать один контейнер с закрытой сетью и ресурсными лимитами."""
         require(self.inspect(record) is None, "ContainerAlreadyExists")
+        if record.get('terminal_agent'):
+            return self._start_terminal(record, root)
         argv = [
             "docker", "create", "--name", self.name(record),
             "--pull", "never", "--restart", "no", "--network", "none",
@@ -136,6 +163,63 @@ class Runtime:
         self.run(["docker", "start", self.name(record)])
         require(self.running(record), "ContainerNotRunning")
 
+    def _start_terminal(self, record, root):
+        agent = record['terminal_agent']
+        require(agent in self.terminal_images, 'AgentUnavailable')
+        spec = self.terminal_images[agent]
+        argv = ['docker', 'create', '--name', self.name(record), '--pull', 'never',
+                '--restart', 'no', '--interactive', '--tty', '--network', self.terminal_network,
+                '--user', '1000:1000', '--read-only', '--cap-drop', 'ALL',
+                '--security-opt', 'no-new-privileges:true', '--cpus', '1',
+                '--memory', '2g', '--memory-swap', '2g', '--pids-limit', '256',
+                '--log-driver', 'none', '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=268435456,mode=1777',
+                '--workdir', '/workspace', '--env', 'TERM=xterm-256color', '--env', 'COLORTERM=truecolor']
+        for key, value in self.labels(record).items():
+            argv += ['--label', key + '=' + value]
+        argv += ['--mount', f'type=bind,src={root / "workspace"},dst=/workspace,bind-propagation=rprivate',
+                 '--mount', f'type=bind,src={root / "native"},dst=/agent-state',
+                 '--entrypoint', '/usr/bin/tini', spec['image'], '--', 'tmux', '-u', '-f', '/dev/null',
+                 'new-session', '-A', '-s', 'ocean', '/usr/local/bin/ocean-agent']
+        self.run(argv)
+        require(time.time() < record['expires_at'], 'GrantExpired')
+        self.terminals.start(self.name(record), ['docker', 'start', '--attach', '--interactive', self.name(record)])
+        for _ in range(50):
+            if self.running(record):
+                try:
+                    for option, value in [('status', 'off'), ('prefix', 'None'), ('prefix2', 'None')]:
+                        self.run(['docker', 'exec', self.name(record), 'tmux', 'set-option', '-g', option, value])
+                    return
+                except AgentError:
+                    pass  # tmux can still be creating its private server socket.
+            time.sleep(0.1)
+        require(False, 'ContainerNotRunning')
+
+    def terminal_read(self, record, offset):
+        return self.terminals.get(self.name(record)).read(offset)
+
+    def terminal_write(self, record, data):
+        self.terminals.get(self.name(record)).write(data)
+
+    def terminal_resize(self, record, cols, rows):
+        self.terminals.get(self.name(record)).resize(cols, rows)
+        if self.running(record):
+            connection = http.client.HTTPConnection('localhost', timeout=5)
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(5)
+            try:
+                sock.connect('/var/run/docker.sock')
+                connection.sock = sock
+                name = quote(self.name(record), safe='')
+                connection.request('POST', f'/containers/{name}/resize?h={rows}&w={cols}', body=b'')
+                response = connection.getresponse()
+                response.read(1024)
+                require(response.status == 200, 'RuntimeResizeFailed', 503)
+            except (OSError, http.client.HTTPException):
+                raise AgentError('RuntimeResizeFailed', 503) from None
+            finally:
+                connection.close()
+                sock.close()
+
     def running(self, record):
         """Убедиться, что найден именно наш работающий контейнер."""
         item = self.inspect(record)
@@ -166,12 +250,15 @@ class Runtime:
         require(not item or not (item["State"]["Running"]
                                 or item["State"]["Restarting"]),
                 "WritersStillRunning")
+        if record.get('terminal_agent'):
+            self.terminals.close(self.name(record))
 
     def remove(self, record):
         """Без force: удалять только остановленный собственный контейнер."""
-        self.stop(record)
-        if self.inspect(record):
-            self.run(["docker", "rm", self.name(record)])
+        with self.control_lock:
+            self._stop(record)
+            if self.inspect(record):
+                self.run(["docker", "rm", self.name(record)])
 
     def mounted(self, root):
         """Не использовать обычный каталог как fallback вместо FUSE."""

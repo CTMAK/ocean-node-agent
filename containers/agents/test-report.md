@@ -17,10 +17,10 @@ Docker. Точные image IDs, время последнего прогона �
 и AVX2. Повтор `manage.py --check-only` завершился успешно для всех трёх образов
 без пересборки. Настройки Proxmox агентом не менялись.
 
-Все проверки запускались без сети, API keys и вызовов модели. Подписки,
-инференс, headless turns, events/permissions, интеграция Backend/Node и native
-checkpoint/resume для этих трёх CLI не проверены и не объявляются реализованными.
-Основной `ocean-node-agent` после перезапуска VM активен с прежним `ocean-test/test-v1`.
+Standalone image checks выполнялись без сети, API keys и вызовов модели.
+Терминальный режим позднее проверен отдельно с настоящими CLI в браузере:
+[итоговый отчёт](../../docs/terminal-test-report.md). Native checkpoint/resume
+и model inference этим этапом не проверялись.
 
 Локально прошло 46 unit tests Node (`unittest discover`, Python 3.12.3),
 включая 3 новых проверки распаковщика: сохранение executable без setuid,
@@ -33,3 +33,12 @@ checkpoint/resume для этих трёх CLI не проверены и не �
 выполнены `growpart /dev/sda 1` и online `resize2fs /dev/sda1`. Итог: раздел
 29,5 GiB, файловая система отображается как 29 GiB, свободно 20 GiB, занято 31%.
 `ocean-node-agent` активен; форматирование и очистка images/volumes не выполнялись.
+
+## Дополнение: terminal-v1
+
+В образы добавлены tmux и procps. Интерактивный Codex использует `ps` для
+pid-managed app server, OpenTUI OpenCode требует exec на container tmpfs
+для загрузки извлечённой native shared library. Для terminal-v1 это проверено
+в отдельном browser suite; CLI versions остаются прежними. Текущие image IDs
+содержатся в test-report.json. Docker socket и service credentials в CLI
+не передаются.

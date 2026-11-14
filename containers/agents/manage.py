@@ -22,7 +22,7 @@ def sandbox(image, arguments, *, volume=None, shell=False):
     argv = ['docker', 'run', '--rm', '--pull', 'never', '--network', 'none',
             '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true',
             '--memory', '2g', '--memory-swap', '2g', '--cpus', '1', '--pids-limit', '256',
-            '--log-driver', 'none', '--tmpfs', '/tmp:rw,nosuid,nodev,size=268435456,mode=1777',
+            '--log-driver', 'none', '--tmpfs', '/tmp:rw,exec,nosuid,nodev,size=268435456,mode=1777',
             '--tmpfs', '/workspace:rw,nosuid,nodev,size=16777216,uid=1000,gid=1000']
     if volume:
         argv += ['--mount', f'type=volume,src={volume},dst=/agent-state']
@@ -51,6 +51,8 @@ def check(agent):
         git --version
         python3 --version
         node --version
+        tmux -V
+        ps --version
     '''], shell=True)
     volumes = ['ocean-cli-check-' + uuid4().hex for _ in range(2)]
     try:
@@ -66,7 +68,7 @@ def check(agent):
             'image_size_bytes': inspected['Size'], 'cli_help': 'passed',
             'non_root_read_only_workspace': 'passed', 'state_persistence': 'passed',
             'state_isolation': 'passed', 'network': 'none', 'model_request': 'not run',
-            'node_session_integration': 'not implemented'}
+            'node_session_integration': 'not assessed by standalone image check'}
 
 
 def main():
@@ -91,7 +93,7 @@ def main():
             result = {'agent': agent, 'image': spec['image'], 'status': 'blocked',
                       'reason': 'MissingSSE42' if 'SSE4.2' in detail else 'ContainerCheckFailed',
                       'exit_code': error.returncode, 'model_request': 'not run',
-                      'node_session_integration': 'not implemented'}
+                      'node_session_integration': 'not assessed by standalone image check'}
             result['image_id'] = command(['docker', 'image', 'inspect', spec['image'],
                                           '--format', '{{.Id}}'], capture=True).strip()
             print('BLOCKED', agent, result['reason'], flush=True)

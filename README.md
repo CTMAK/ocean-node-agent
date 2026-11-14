@@ -60,11 +60,18 @@ python3 -m tests.checkpoint_failure_vm
 Runner использует SSH stdio bridge на Storage VM; постоянные Backend credentials
 на worker не передаются. Инструкции подготовки bridge — в эксплуатации.
 
+## Терминальные сессии MVP (14.11.2026)
+
+[Запуск настоящих CLI, постоянный PTY, browser reconnect и остановка](docs/terminal-sessions.md).
+Backend хранит UUID, тему, каталог и связь с проектом. Закрытие вкладки не
+завершает CLI. Режим включается pinned image IDs в административной конфигурации
+Node; основной test-v1 lifecycle сохраняется.
+
 ## Подготовленные CLI-контейнеры
 
 Отдельные образы Codex CLI, Claude Code и OpenCode, сборка и реальные Docker
-проверки — [containers/agents](containers/agents/README.md). Это подготовка
-окружения; рабочий Node API пока поддерживает только `ocean-test/test-v1`.
+проверки — [containers/agents](containers/agents/README.md). Поддерживаются
+отдельные terminal-v1 RPC; native checkpoint/resume CLI пока не реализован.
 
 ## Документация и помощь
 

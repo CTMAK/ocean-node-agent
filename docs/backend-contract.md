@@ -123,3 +123,9 @@ lease реализовано через session.lease_update со scoped под�
 
 Реализованы необязательный trace_id, session.lease_update и авторизованный
 GET /v1/inventory. Поля, ошибки и recovery: [подготовительный контракт](backend-preparation.md).
+
+## Терминальные CLI (14.11.2026)
+
+Добавлены optional `prepare.terminal_agent`, terminal read/input/resize и
+`session.terminal_stop`. Схема, режимы, безопасность и ограничения —
+[терминальные сессии MVP](terminal-sessions.md). Test-v1 остаётся совместимым.

@@ -1,0 +1,46 @@
+{
+  "timestamp_utc": "2026-11-14T15:04:03.310Z",
+  "project_id": "90e20634-e9fe-4b89-bf49-d60ed112730b",
+  "results": [
+    {
+      "agent": "codex",
+      "session_id": "8af3d5bd-00c5-4714-a035-2a0a05e7ab45",
+      "project_id": "90e20634-e9fe-4b89-bf49-d60ed112730b",
+      "scope": "terminal-codex",
+      "container_id": "264d005316987528434d4029d9e69165af98ff0a1f865c05d12a26c4386ff9da",
+      "container_init_pid": "1125813",
+      "cli_output_chars": 4224,
+      "close_tab_same_process": true,
+      "reconnect_same_process": true,
+      "workspace_readback": true,
+      "status": "Stopped"
+    },
+    {
+      "agent": "claude",
+      "session_id": "b9773073-c782-46e8-9680-031f05b946f9",
+      "project_id": "90e20634-e9fe-4b89-bf49-d60ed112730b",
+      "scope": "terminal-claude",
+      "container_id": "960f06be7a2b0c660eb5934597e1fb8e56266ccdebdcd8cb2451b708317c5636",
+      "container_init_pid": "1131564",
+      "cli_output_chars": 4660,
+      "close_tab_same_process": true,
+      "reconnect_same_process": true,
+      "workspace_readback": true,
+      "status": "Stopped"
+    },
+    {
+      "agent": "opencode",
+      "session_id": "42ac55af-9709-4cd6-9f16-3bd6f877f8ff",
+      "project_id": "90e20634-e9fe-4b89-bf49-d60ed112730b",
+      "scope": "terminal-opencode",
+      "container_id": "a828689411058c4e8de640d20c28951b04816eebc802c19736cfb6155d9a5136",
+      "container_init_pid": "1140067",
+      "cli_output_chars": 3376,
+      "close_tab_same_process": true,
+      "reconnect_same_process": true,
+      "workspace_readback": true,
+      "status": "Stopped"
+    }
+  ],
+  "browser_errors": []
+}

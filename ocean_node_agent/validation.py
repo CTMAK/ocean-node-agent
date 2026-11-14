@@ -1,6 +1,8 @@
 """Проверять API envelope; host paths и Docker options клиент не задаёт."""
 
 import math
+import base64
+import binascii
 import re
 import uuid
 from pathlib import PurePosixPath
@@ -17,6 +19,10 @@ FIELDS = {
     "session.finish": {"generation"},
     "session.status": set(),
     "session.lease_update": set(),
+    "session.terminal_stop": set(),
+    "terminal.read": {"offset"},
+    "terminal.input": {"content"},
+    "terminal.resize": {"cols", "rows"},
 }
 
 
@@ -65,7 +71,11 @@ def envelope(request, node_id):
     operation = request["operation"]
     require(operation in FIELDS, "UnknownOperation", 404)
     data = request["data"]
-    require(isinstance(data, dict) and set(data) == FIELDS[operation],
+    expected = FIELDS[operation]
+    if operation == 'session.prepare' and isinstance(data, dict) and 'terminal_agent' in data:
+        expected = expected | {'terminal_agent'}
+        require(data['terminal_agent'] in {'codex', 'claude', 'opencode'}, 'InvalidAgent', 400)
+    require(isinstance(data, dict) and set(data) == expected,
             "InvalidFields", 400)
     if operation == "session.prepare":
         grant = data["grant"]
@@ -93,3 +103,16 @@ def envelope(request, node_id):
                 "InvalidTurn", 400)
     if operation == "session.finish":
         uuid_text(data["generation"])
+
+    if operation == 'terminal.read':
+        require(type(data['offset']) is int and 0 <= data['offset'] <= 2**63-1, 'InvalidTerminalOffset', 400)
+    if operation == 'terminal.input':
+        require(isinstance(data['content'], str) and len(data['content']) <= 10924, 'InvalidTerminalInput', 400)
+        try:
+            decoded = base64.b64decode(data['content'], validate=True)
+        except (ValueError, binascii.Error):
+            require(False, 'InvalidTerminalInput', 400)
+        require(0 < len(decoded) <= 8192, 'InvalidTerminalInput', 400)
+    if operation == 'terminal.resize':
+        require(all(type(data[k]) is int and 2 <= data[k] <= 500 for k in ('cols', 'rows')),
+                'InvalidTerminalSize', 400)

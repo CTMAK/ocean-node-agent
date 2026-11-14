@@ -2,7 +2,7 @@ ARG BASE_IMAGE=node@sha256:dc26ae92c9fb15cf6b1d63e20f0944b2efe0f115b20e00be48fb2
 FROM ${BASE_IMAGE} AS common
 USER root
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl git python3 ripgrep tini \
+    && apt-get install -y --no-install-recommends ca-certificates curl git python3 ripgrep tini tmux \
     && rm -rf /var/lib/apt/lists/* \
     && install -d -o node -g node /workspace /agent-state /agent-state/home
 ENV HOME=/agent-state/home \
@@ -23,6 +23,9 @@ USER node
 FROM common AS codex
 USER root
 RUN python3 /opt/ocean-images/install.py codex
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*
 ENV OCEAN_AGENT=codex
 LABEL io.ocean.component="agent-image" io.ocean.agent="codex" io.ocean.agent.version="0.169.0"
 USER node
@@ -30,6 +33,9 @@ USER node
 FROM common AS claude
 USER root
 RUN python3 /opt/ocean-images/install.py claude
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*
 ENV OCEAN_AGENT=claude
 LABEL io.ocean.component="agent-image" io.ocean.agent="claude" io.ocean.agent.version="2.1.325"
 USER node
@@ -37,6 +43,9 @@ USER node
 FROM common AS opencode
 USER root
 RUN python3 /opt/ocean-images/install.py opencode
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends procps \
+    && rm -rf /var/lib/apt/lists/*
 ENV OCEAN_AGENT=opencode
 LABEL io.ocean.component="agent-image" io.ocean.agent="opencode" io.ocean.agent.version="1.19.5"
 USER node
