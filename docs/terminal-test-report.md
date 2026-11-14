@@ -57,3 +57,15 @@ Runtime в отдельных временных Docker workspace: native config
 Codex login status распознал старую авторизацию в readonly HOME при network=none.
 Credential cache перенесён после сверки владельца каждого UUID с Backend DB.
 Никаких токенов или содержимого auth.json в отчёте нет.
+
+После согласованной остановки активной сессии Node release f45597c установлен
+на основном worker; backup —
+`/var/backups/ocean-node-agent/agent-settings-20261114T181712Z`.
+На основном Backend 8080 browser suite 14.11.2026 в 18:33:11 UTC подтвердил
+применение трёх native configs, owner binding, повторный attach к прежнему
+container ID/PID, настоящую запись/чтение через FUSE/Storage и Stopped/fencing.
+[JSON](test-results/agent-settings-live-2026-11-14.json). Ошибок JS/WS не было.
+Чужой Codex login не попал в HOME тестового пользователя. Для владельца создана
+новая рабочая сессия d948631f-fd69-4e01-a54a-09b4a393ec6f: auth.json восстановлен,
+login status распознаёт вход, sandbox bypass присутствует в command. Сессия
+оставлена работать, model inference в проверках не запускался.

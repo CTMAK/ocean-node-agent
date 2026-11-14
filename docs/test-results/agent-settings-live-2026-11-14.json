@@ -1,0 +1,37 @@
+{
+  "timestamp_utc": "2026-11-14T18:33:11.750Z",
+  "results": [
+    {
+      "agent": "codex",
+      "session_id": "36b4a506-37ee-469a-90ad-6bd1ad24cd55",
+      "native_config_applied": true,
+      "config_uid": 1000,
+      "owner_bound": true,
+      "close_tab_same_process": true,
+      "workspace_readback": true,
+      "stopped_and_fenced": true
+    },
+    {
+      "agent": "claude",
+      "session_id": "6e43c881-baaf-4fa7-8a52-4b4567c70fb4",
+      "native_config_applied": true,
+      "config_uid": 1000,
+      "owner_bound": true,
+      "close_tab_same_process": true,
+      "workspace_readback": true,
+      "stopped_and_fenced": true
+    },
+    {
+      "agent": "opencode",
+      "session_id": "6b0492ab-31b9-4976-8a10-9786543d3ea6",
+      "native_config_applied": true,
+      "config_uid": 1000,
+      "owner_bound": true,
+      "close_tab_same_process": true,
+      "workspace_readback": true,
+      "stopped_and_fenced": true
+    }
+  ],
+  "browser_errors": [],
+  "provider_inference_performed": false
+}
