@@ -1,6 +1,7 @@
 # Отдельные образы CLI-агентов Ocean
 
-Подготовка CLI-контейнеров для следующего этапа интеграции. Три образа:
+CLI-контейнеры подключены к действующим terminal-v1 и chat-v1 режимам Node.
+Этот документ описывает сборку и отдельный standalone Compose режим. Три образа:
 
 | Агент | Версия | Образ |
 |---|---|---|
@@ -114,7 +115,7 @@ sudo --preserve-env=ANTHROPIC_API_KEY docker compose \
 
 ## Подключение к Node и Backend
 
-Node поддерживает `terminal-v1`: постоянный PTY, tmux и выбор образа по
+Node поддерживает `terminal-v1` (PTY/tmux) и `chat-v1` (native protocols), выбор образа по
 административному реестру pinned image IDs. Backend сохраняет UUID, тему,
 каталог, пользователя через проект и предоставляет браузерный WebSocket.
 Протокол и ограничения — [терминальные сессии](../../docs/terminal-sessions.md).
@@ -126,9 +127,11 @@ Node поддерживает `terminal-v1`: постоянный PTY, tmux и �
 
 Эти standalone Compose volumes не получают автоматический ZFS checkpoint.
 Node terminal mode отдельно подключает scoped FUSE workspace. Native
-conversation export/resume после stop/restart, model inference и пользовательские
-OAuth/API sign-ins требуют отдельных испытаний. Флаги обхода подтверждений
-и sandbox CLI автоматически не включаются.
+conversation resume в chat-v1 и выдача account-login URL проверены отдельно:
+[чат](../../docs/chat-sessions.md), [resume](../../docs/native-resume.md).
+Реальные CLI проверены с fixture upstream, без платной inference. Standalone
+Compose сам не добавляет bypass-флаги; Node явно отключает внутреннюю sandbox
+при запуске CLI, сохраняя внешнюю политику контейнера.
 
 ## Источники установки
 

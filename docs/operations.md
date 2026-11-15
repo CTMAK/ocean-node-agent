@@ -194,3 +194,23 @@ JSON-диагностика: journalctl -u ocean-zfs -o cat либо
 journalctl -u ocean-node-agent -o cat. Логи не содержат tokens/payload и не заменяют
 журналы операций. При неизвестном исходе записи сохранить staging, сверить ACK и
 текущее состояние; timeout не доказывает неуспех и не разрешает снять lock.
+
+## Текущий стенд и новые режимы (15.11.2026)
+
+Основной Node — .92:9443 Docker, max_sessions=3; Backend — отдельная VM .93,
+Storage — .90:8443. Дубликата исходников Backend внутри Node больше нет.
+CLI-контейнеры и pinned версии: [сборка](../containers/agents/README.md).
+[Чат](chat-sessions.md), [PTY](terminal-sessions.md),
+[штатное возобновление](native-resume.md), [LXCFS и OCI](resource-view.md).
+
+При обновлении Node сохранить registry, native HOME, credential cache и spool.
+Не перезапускать службу поверх активной работы: штатно остановить согласованные
+сессии, обновить Node, дождаться готовности mTLS API и затем запускать Backend
+reconciliation. Ранний старт Backend при ещё недоступном Node оставляет
+NodeUnavailable; ошибку readiness нельзя игнорировать. Возобновление сохранённых
+chat-вкладок выполняет Backend с теми же UUID и новым epoch; пользовательские
+сессии, остановленные самим пользователем, автоматически не включать.
+
+Для backup chat-v1 нужны локальные native/spool/credential cache Node и данные
+Backend; ZFS project snapshot не заменяет native HOME. Потеря диска Node не
+покрывается штатным same-node resume. Аварийный recovery-import остаётся Планируется.

@@ -65,8 +65,9 @@ ACK `no_runtime_created=true` только при отсутствии staging �
 
 `session.turn`, `quiesce` и checkpoint test-v1 не используются для terminal-v1.
 Native state может включать OAuth/API credentials: его нельзя целиком передавать
-в Storage checkpoint. Экспорт истории, safe credentials lifecycle и native resume
-после stop/restart требуют отдельных адаптеров и испытаний.
+в универсальный Storage checkpoint. У terminal-v1 native resume после stop
+по-прежнему нет; для chat-v1 уже реализованы [same-node resume](native-resume.md)
+и allowlist credential cache. Это разные режимы, а не универсальный экспорт CLI.
 
 ## Закреплённые образы и сеть
 

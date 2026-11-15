@@ -1,60 +1,35 @@
 sequenceDiagram
-    participant U as Frontend — Планируется
-    participant B as Backend и его БД — Планируется
-    participant Z as Storage API
-    participant N as Node Agent
-    participant C as Временный контейнер
-    Note over B,N: Backend пока заменяет административный runner
-    U->>B: Запустить сессию — Планируется
-    B->>B: Права, project→storage, worker reservation, Directory Lock — Планируется
-    B->>Z: grant.create с data.operation_id выбранному node_cn
-    Z-->>B: grant_id token epoch expires_at generation
-    B->>N: session.prepare с grant и operation_id
-    N->>Z: grant.config и checkpoint.restore
-    Z-->>N: Закреплённые файлы и committed native generation
-    N->>N: Проверить manifest, локальный staging, FUSE
-    opt Потерян ответ create
-        B->>Z: Тот же create или grant.result
-        Z-->>B: Исторический результат либо GrantUnavailable
-    end
-    B->>N: session.start
-    N->>C: Создать один контейнер
-    opt Продление до исходного срока
-        B->>Z: grant.renew с session/grant/epoch и ID
-        Z-->>B: Подтверждённый срок Storage
-        B->>N: session.lease_update
-        N->>Z: scoped grant.lease
-        Z-->>N: Binding и оставшийся TTL
-        N-->>B: ACK либо ошибка без возобновления истёкшего доступа
-    end
-    B->>N: GET /v1/inventory для сверки после restart — Планируется
-    N-->>B: Свои сессии и capabilities; locks не освобождаются
-    U->>B: Завершить pending saves — Планируется
-    B->>Z: file.write с CAS после Editor barrier — Планируется
-    B->>Z: grant.phase agent
-    B->>N: session.turn
-    C->>Z: Файловые операции через FUSE на worker
-    N-->>B: Fixed turn завершён и выполнен read-back
-    B->>N: session.quiesce
-    N->>C: Остановить всех writers
-    N-->>B: writers_stopped true
-    B->>Z: grant.phase browser
-    Note over B,C: Сейчас same-container resume после quiesce не реализован
-    B->>N: session.checkpoint
-    N->>N: JSONL boundary и SQLite Backup API
-    N->>Z: checkpoint.commit generation и CAS
-    alt Storage подтвердил durable
-        Z-->>N: generation durable true
-        N-->>B: Saved и generation
-        B->>N: session.finish того же generation
-        N->>N: Удалить свои runtime ресурсы и staging
-        N-->>B: Finished
-        B->>Z: grant.revoke
-        Z-->>B: fenced true
-        B->>B: Снять lock и reservation после ACK — Планируется
-        B-->>U: Saved — Планируется
-    else Отказ или неизвестный ACK
-        N->>N: SaveFailed и сохранение staging
-        N-->>B: Сохранение не подтверждено
-        B->>B: Удержать recovery intent и lock — Планируется
-    end
+    participant U as Браузер
+    participant A as Backend API
+    participant P as PostgreSQL
+    participant W as Worker
+    participant Z as Storage
+    participant N as Node
+    U->>A: POST sessions: path, agent, interface=chat
+    A->>P: Проверить владельца, занять scope и slot, создать operation
+    A-->>U: 202 и status_url
+    W->>P: Сохранить RPC intent
+    W->>Z: grant.create и grant.phase agent
+    Z-->>W: Scoped grant и epoch
+    W->>N: session.prepare и session.start
+    N-->>W: Контейнер и bridge готовы
+    W->>P: Running и результат операции
+    U->>A: PUT chat/messages/UUID
+    A->>P: Зашифровать turn, записать outbox
+    W->>N: chat.send с прежним UUID при подтверждённом повторе
+    N-->>W: chat.read: события native CLI
+    W->>P: Commit событий и sequence
+    U->>A: WSS auth с after
+    A-->>U: История и поток событий
+    Note over U,N: Закрытие вкладки не останавливает контейнер
+    U->>A: POST stop
+    W->>N: session.terminal_stop
+    N-->>W: Writers остановлены, native сохранён локально
+    W->>Z: grant.revoke
+    Z-->>W: Fencing ACK
+    W->>P: Stopped, освободить scope и slot
+    U->>A: POST resume
+    A->>P: Повторный admission того же UUID
+    W->>Z: Новый grant и следующий epoch
+    W->>N: prepare from_epoch и start
+    N-->>W: Тот же native диалог на прежнем Node

@@ -72,11 +72,14 @@ Node; основной test-v1 lifecycle сохраняется.
 
 Отдельные образы Codex CLI, Claude Code и OpenCode, сборка и реальные Docker
 проверки — [containers/agents](containers/agents/README.md). Поддерживаются
-отдельные terminal-v1 RPC; native checkpoint/resume CLI пока не реализован.
+terminal-v1 и chat-v1 RPC. Stopped chat-v1 возобновляется на том же Node;
+checkpoint реальных CLI на Storage и перенос между Node пока не реализованы.
 
 ## Документация и помощь
 
-Состояние на 05.11.2026: подготовка Backend реализована; основной runtime —
+[Срез документации и проверки 15.11.2026](docs/documentation-update-2026-11-15.md).
+
+Состояние на 15.11.2026: Backend установлен отдельно на .93; основной runtime —
 Docker 9443. Podman 9444 остаётся отдельным trial того же worker, без fallback.
 Подробности новых RPC, проверок и ограничений — в документах ниже.
 
@@ -84,7 +87,10 @@ Docker 9443. Podman 9444 остаётся отдельным trial того же
 
 - [Архитектура и границы доверия](docs/architecture.md).
 - [Структура и развёртывание](docs/structure.md).
-- [Контракт будущего Backend](docs/backend-contract.md).
+- [Действующий контракт Backend](docs/backend-contract.md).
+- [Чат и вход по аккаунту](docs/chat-sessions.md).
+- [Возобновление native сессии](docs/native-resume.md).
+- [Изоляция ресурсной статистики](docs/resource-view.md).
 - [Общее взаимодействие Storage, Node и Backend](docs/ocean-integration.md).
 - [Lifecycle, checkpoint и recovery](docs/mechanisms/lifecycle.md).
 - [Установка и эксплуатация](docs/operations.md).
@@ -110,7 +116,8 @@ OpenCode serve REST/SSE. По одной независимой CLI/container н
 браузера не завершает агент. Backend хранит переписку в PostgreSQL и обслуживает
 доставку независимо от WebSocket. [Протокол и эксплуатация](docs/chat-sessions.md).
 
-71 unit tests и manual Docker runner проверены на Node VM.
+85 unit tests прошли, в том числе pre-push hook 15.11.2026. Настоящие три CLI
+проверены Docker runner на Node VM с детерминированным upstream.
 `sudo PYTHONPATH=.:/opt/ocean-zfs python3 -m tests.chat_native_vm` запускает
 настоящие CLI против тестового HTTP upstream: текст, image, shell tool и cancel.
 Это проверка native протоколов; реальные модели не вызываются.

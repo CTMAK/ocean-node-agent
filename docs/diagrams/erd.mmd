@@ -10,3 +10,16 @@ erDiagram
         TEXT state "NOT NULL Pending или Done"
         TEXT response "nullable JSON до Done"
     }
+    SPOOL_EVENTS {
+        INTEGER seq PK "AUTOINCREMENT, отдельная spool SQLite"
+        TEXT event "NOT NULL JSON события"
+    }
+    SPOOL_COMMANDS {
+        TEXT id PK "UUID команды"
+        TEXT fingerprint "NOT NULL, без тела команды"
+        TEXT state "NOT NULL"
+    }
+    SPOOL_METADATA {
+        TEXT key PK
+        INTEGER value "NOT NULL, ack cursor"
+    }

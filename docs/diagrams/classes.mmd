@@ -57,3 +57,23 @@ classDiagram
     Service o-- Storage : внедрённый адаптер
     Storage ..> StorageClient : создаёт существующий ocean_zfs client
     Storage ..> Runtime : запускает существующий FUSE CLI
+    class Chat {
+        write(id, message)
+        read(after, limit)
+        close()
+    }
+    class Terminal {
+        write(data)
+        read(offset)
+        resize(cols, rows)
+    }
+    class Bridge {
+        agent
+        thread_id
+        send(message)
+        control(message)
+        run()
+    }
+    Runtime *-- Chat : host-owned процесс и spool
+    Runtime *-- Terminal : постоянный PTY
+    Chat ..> Bridge : JSONL через docker attach

@@ -1,18 +1,20 @@
 flowchart LR
-    BE[Ocean Backend — планируется] -->|mTLS RPC v1 — планируется| API
-    ADMIN[Административный тестовый клиент] -->|mTLS RPC v1 и GET inventory| API[Node API]
-    ADMIN -->|Административные create/result/renew/phase/revoke| ZFS[Ocean ZFS v0.1]
-    subgraph Worker[Ocean-agent-worker — установлен и проверен]
-        API -->|Проверенный запрос; lease_update| S[Service]
-        S -->|постоянный журнал| DB[(Локальная registry SQLite)]
-        S --> R[Runtime]
-        S --> SC[Адаптер scoped Storage]
-        R -->|фиксированные argv и labels| D[Docker daemon — основной runtime]
-        R -->|существующий CLI| F[Процесс FUSE]
-        D --> C[Контейнер test-v1]
-        F -->|разрешённый mount RW| C
-        P[Закреплённые config и utilities] -->|bind RO| C
-        N[Локальные native SQLite и JSONL] <-->|bind RW| C
+    BE["Ocean Backend .93: API и worker"] -->|"Controller mTLS RPC и inventory"| API
+    BE -->|"Grant create, renew, phase и revoke"| ZFS["Ocean ZFS .90:8443"]
+    subgraph Worker["Node .92:9443 — основной Docker runtime"]
+        API["Node API"] --> S["Service: binding и lease"]
+        S --> DB[("Registry SQLite")]
+        S --> R["Runtime"]
+        S --> SC["Scoped Storage adapter"]
+        R --> D["Docker: один контейнер на сессию"]
+        R --> F["FUSE на worker"]
+        D --> C["test-v1, terminal-v1 или chat-v1"]
+        F -->|"Только разрешённый workspace"| C
+        N["Native HOME и состояние"] <-->|"Локальный bind RW"| C
+        C --> BR["RO chat_bridge: Codex, Claude, OpenCode"]
+        R --> H["LXCFS, OCI и seccomp policy"]
+        R --> SP[("Host-owned chat spool SQLite")]
     end
-    SC -->|Node mTLS и grant; grant.lease| ZFS
-    F -->|существующий scoped HTTPS RPC| ZFS
+    SC -->|"Node identity и scoped grant"| ZFS
+    F -->|"Scoped файловый RPC"| ZFS
+    C -->|"Bridge-сеть только у CLI"| M["Выбранный провайдер модели"]

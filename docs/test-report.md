@@ -1,5 +1,11 @@
 # Отчёт проверок — 04–05.11.2026
 
+Текущая регрессия 15.11.2026: **85 unit tests PASS**, выполнена pre-push hook.
+Настоящие CLI, resume, account login и resource-view проверены отдельно;
+[текущая интеграция](ocean-integration.md), [чат](chat-sessions.md),
+[resource-view](resource-view.md), [resume](native-resume.md).
+Ниже сохранены датированные исторические прогоны и их собственные ограничения.
+
 Разделы исходного отчёта ниже описывают Docker-испытания 04.11.2026. Отдельный
 rootless trial 05.11.2026 описан в дополнении в конце и [подробном отчёте](podman-trial.md).
 

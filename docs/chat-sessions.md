@@ -20,13 +20,14 @@ Node RPC: chat.read/send/upload/control. RPC валидирует session/grant/
 События сохраняются в chat-spool/events.db вне mounts; прочитанный cursor
 подтверждается следующим read после PostgreSQL commit. Spool до 16 MiB с
 backpressure. После stop история остаётся в Backend. Миграция активного процесса
-между Node и автоматическое восстановление native диалога не реализованы.
+между Node и аварийное восстановление потерянного native state не реализованы.
+Штатный Stopped chat-v1 возобновляется на прежнем Node: [native resume](native-resume.md).
 
 Кэш авторизации остаётся отдельным по user/agent. capabilities отдаёт только
 owner UUID, тип агента и наличие credentials; содержимое токенов не передаётся.
 Canonical config Backend применяется только к новым сессиям.
 
-Проверки: 71 unit tests; tests.chat_native_vm запускает все три CLI с текстом,
+Проверки на 15.11.2026: 85 unit tests; tests.chat_native_vm запускает все три CLI с текстом,
 изображением, настоящей shell tool и cancel против deterministic upstream.
 Runner использует временный workspace без FUSE. Полный deployed Backend → Node
 → FUSE → Storage проверяется отдельно; отчёт находится в ocean-backend/docs/
@@ -51,19 +52,22 @@ request binding. Каталоги и события не содержат provid
 native структурированные ответы. Codex question/reply проверен adapter unit test.
 Документация Backend: docs/models-questions.md.
 
-## Account login (15.11.2026)
+## Вход по аккаунту (15.11.2026)
 
-Claude uses a separate `claude auth login --claudeai` PTY process in the same private
-HOME. Only the authorization URL/status are emitted. A bounded printable one-time
-code arrives via `chat.control/auth_code`; it is never emitted as an event or stored
-as a command body. Echo is disabled. Success is checked with native auth status,
-then the idle stream-json SDK restarts with the same conversation ID. Reader
-process generations prevent the intentional old process exit from closing the bridge.
-Cancel/timeout cleans up the login child and keeps the SDK running.
+Claude запускает отдельный `claude auth login --claudeai` в PTY того же приватного
+HOME. В события попадают только ссылка и статус. Одноразовый печатный код приходит
+через `chat.control/auth_code`, не сохраняется телом команды и не транслируется
+в события. Echo отключён. После успеха проверяется native auth status и idle SDK
+перезапускается с тем же conversation ID. Generation reader не считает выход
+старого процесса аварией нового bridge. Отмена и timeout убирают login process.
 
-OpenCode's existing OpenAI device OAuth is now the default account option in Ocean.
-After success its native connected-provider catalog supplies the account default
-model; explicit per-message selections still override it. The account model is part
-of durable native bridge state and is sent to Backend for future-session config.
-Subscription access still depends on the account/provider. No real user's OAuth
-callback is completed in automated tests.
+У OpenCode основным вариантом Ocean стал существующий ChatGPT Device OAuth.
+Код берётся из native instructions; группы не обязаны иметь ровно четыре символа.
+После успеха каталог подключённых native провайдеров задаёт модель OpenAI,
+которая сохраняется в native state и личном конфиге Backend. Явный model следующего
+сообщения имеет приоритет. Другие пользовательские провайдеры сохраняются.
+
+Доступ через подписку зависит от аккаунта/провайдера. Реальная выдача URL и Device
+Code проверена через установленный Backend → Node → native CLI; callback чужого
+аккаунта автоматические тесты не завершают. Локальная fixture проверяет передачу
+кода без публикации секрета и перезапуск SDK с прежним ID.

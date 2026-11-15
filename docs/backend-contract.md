@@ -129,3 +129,23 @@ GET /v1/inventory. Поля, ошибки и recovery: [подготовител
 Добавлены optional `prepare.terminal_agent`, terminal read/input/resize и
 `session.terminal_stop`. Схема, режимы, безопасность и ограничения —
 [терминальные сессии MVP](terminal-sessions.md). Test-v1 остаётся совместимым.
+
+## Нативный чат и штатное возобновление (15.11.2026)
+
+session.prepare принимает session_mode=chat, terminal_agent, terminal_owner_id,
+приватный snapshot agent_config и при resume from_epoch. Для resume допустим
+только Stopped chat record с тем же owner/agent/native ID и последовательным epoch. Точные поля
+проверяет validation.py; runtime/image/host path не выбираются клиентом.
+
+chat.read `{after,limit}` возвращает последовательные события/alive/has_more;
+следующий after подтверждает предыдущий диапазон после PostgreSQL commit.
+chat.send доставляет turn_id/text/attachments/model; chat.upload сохраняет байты
+вложений; chat.control принимает action и data. Actions: cancel (turn_id),
+auth_start, auth_cancel, auth_code (code, только Claude), answer (request_id/answers).
+UUID/Fingerprint защищают ввод от повторов; код OAuth телом команды не журналируется.
+
+После stop чтение архивного spool допускается с сохранённым binding без нового
+grant. Resume выдаёт новый grant и переносит local native/spool в новый epoch;
+это отдельный путь от test-v1 checkpoint и от terminal-v1, у которого resume нет.
+[Чат](chat-sessions.md), [возобновление](native-resume.md),
+[полная интеграция](ocean-integration.md).

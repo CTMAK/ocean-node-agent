@@ -1,9 +1,10 @@
 sequenceDiagram
-    participant A as Административный клиент
+    participant A as Backend worker или тестовый runner
     participant Z as Ocean ZFS
     participant S as Node Service
     participant R as Runtime и FUSE
     participant L as Локальный staging
+    Note over A,L: Путь test-v1&#59; chat stop/resume описан отдельной схемой интеграции
     A->>Z: grant.create: scope, session, Node, data.operation_id
     Z-->>A: token epoch expiry generation
     A->>S: prepare: UUID операции и grant
@@ -17,17 +18,17 @@ sequenceDiagram
     A->>Z: grant.phase agent после барьера сохранения
     opt Продление до исходного deadline
         A->>Z: grant.renew: session/grant/epoch и operation_id
-        Z-->>A: expires_at; повтор не продлевает второй раз
+        Z-->>A: expires_at&#59; повтор не продлевает второй раз
         A->>S: session.lease_update с data={}
         S->>Z: grant.lease со scoped credentials
         Z-->>S: Binding и remaining_seconds
         alt Прежний lease ещё жив и binding совпал
-            S->>L: Сохранить expires_at; обновить monotonic deadline
+            S->>L: Сохранить expires_at&#59; обновить monotonic deadline
             S-->>A: Подтверждённый lease ACK
         else Ошибка либо задержка за прежний deadline
             S->>R: Остановить writers
             S->>L: Сохранить staging для recovery
-            S-->>A: Ошибка; доступ не возобновляется
+            S-->>A: Ошибка&#59; доступ не возобновляется
         end
     end
     A->>S: фиксированный тестовый turn

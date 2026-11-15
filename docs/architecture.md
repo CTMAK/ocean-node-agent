@@ -1,9 +1,10 @@
 # Архитектура Ocean Node Agent v0.1
 
-Реализован локальный executor для test-v1; служба установлена на worker VM,
-полный test-v1 lifecycle и отдельные реальные отказные испытания подтверждены;
-границы новых и исторических проверок разделены в отчёте. Ocean Backend **планируется**, его временно заменяет admin
-runner. Storage authority остаётся в отдельном Ocean ZFS v0.1; добавленные
+Состояние на 15.11.2026: test-v1, PTY terminal-v1 и native chat-v1 установлены
+на worker .92:9443; Backend с PostgreSQL работает отдельно на .93.
+Полный test-v1 lifecycle и отдельные реальные отказные испытания подтверждены;
+новые CLI/чат/resume сценарии описаны с отдельными границами в отчёте.
+Storage authority остаётся в отдельном Ocean ZFS v0.1; добавленные
 grant.create/result и lease RPC описаны в [контракте подготовки Backend](backend-preparation.md).
 
 ## 1. Обзор системы
@@ -41,6 +42,9 @@ Service агрегирует внедрённые Registry/Storage/Runtime; он
 поля session/epoch/grant/state сериализованы в record JSON. operations.session —
 корреляционная ссылка без SQL FK: журнал записывается до создания session и
 может содержать отклонённые запросы. Manifest/native state — отдельные файлы.
+Для chat-v1 существует отдельная
+spool SQLite: на диаграмме SPOOL_EVENTS/COMMANDS/METADATA соответствуют
+физическим events/commands/metadata; SQL FK между registry и spool нет.
 
 ![[Projects/Linux/Ocean/ocean-node-agent/docs/diagrams/erd.mmd]]
 
@@ -51,11 +55,11 @@ Service агрегирует внедрённые Registry/Storage/Runtime; он
 Ниже описан основной Docker runtime; отличия отдельного Podman trial — в конце.
 
 - Сохранён `POST /v1/rpc` стиль Storage, отдельно версионирован Node envelope.
-  Новый файловый транспорт и полноценный Backend не создавались.
-- Один административно pinned образ и fixed test-v1 command. Сеть контейнера
-  none, CPU 1, RAM/swap 256 MiB, PID 64, tmpfs 64 MiB noexec/nosuid/nodev,
+  Новый файловый транспорт не создавался; Backend находится в отдельном репозитории.
+- Для test-v1 используется один административно pinned образ и fixed command;
+  его сеть none, CPU 1, RAM/swap 256 MiB, PID 64, tmpfs 64 MiB noexec/nosuid/nodev,
   capabilities ALL dropped, no-new-privileges, rootfs RO, Docker socket отсутствует.
-- Контейнер работает UID 0 без capabilities, чтобы читать root-owned FUSE и
+- Test-v1 контейнер работает UID 0 без capabilities, чтобы читать root-owned FUSE и
   staging. Для основного Docker userns/rootless/microVM пока не включены.
   Отдельный rootless Podman trial проверен 05.11.2026, без миграции Docker.
 - Workspace — bind существующего scoped FUSE. `.agents` недоступен через него;
@@ -68,18 +72,24 @@ Service агрегирует внедрённые Registry/Storage/Runtime; он
 - Native SQLite живёт локально; checkpoint после quiesce использует Backup API.
   Restore проверяет manifests, hashes, compatibility и JSONL/DB consistency.
 - Ошибки сохраняют native/intent, запрещают clean success. Полного durable dirty
-  cache recovery FUSE нет: это явное препятствие production и real harness.
+  cache recovery FUSE нет: это ограничение production, включая уже работающие real CLI.
 
 Административный клиент доверенный: он утверждает session/grant/epoch binding
 при первоначальном prepare. Для lease_update Node уже проверяет session/grant/epoch
 и остаток TTL непосредственно через scoped grant.lease на Storage.
-Реальные адаптеры Codex/Claude/DeepSeek, хранилище credentials и UI locks
-**планируются**.
+Реальные Codex/Claude Code/OpenCode уже подключены: [чат](chat-sessions.md),
+[терминал](terminal-sessions.md). Они работают UID 1000 с bridge-сетью,
+RO rootfs, cap-drop ALL, no-new-privileges, CPU 1, PID 256; память 1 GiB у чата
+и 2 GiB у терминала. Native HOME и allowlist credential cache разделены по owner.
+Внутренняя CLI sandbox выключена; [LXCFS/OCI/seccomp](resource-view.md) скрывают
+ресурсную статистику хоста в пределах описанных ограничений. Stopped chat-v1
+имеет [same-node native resume](native-resume.md), это не live/crash migration.
+DeepSeek как отдельный CLI adapter не реализован.
 
 ## Подготовительные возможности Backend
 
 - grant.create/result на Storage решают потерянный ответ выдачи token;
-  Backend остаётся **Планируется** и обязан хранить собственные intents/locks.
+  Backend хранит собственные intents/locks в PostgreSQL, независимо от Node.
 - session.lease_update проверяет прежний deadline до и после scoped grant.lease.
   Controller не назначает срок доступа сам; restart требует recovery.
 - GET /v1/inventory требует Backend CN и возвращает только свои records,
@@ -106,7 +116,8 @@ Service агрегирует внедрённые Registry/Storage/Runtime; он
 [PodmanRuntime](podman-trial.md) использует тот же Service/API/Registry в отдельной
 службе на 9444. Контейнеры запускаются от ocean-runtime, root контроллера и FUSE
 сохранён. Registry экземпляров разделены; default server.py по-прежнему Docker.
-Модель ER одинаковая, но физически это разные локальные базы.
+Основные таблицы registry одинаковые, физически это разные локальные базы.
+Новые CLI/chat/resource-view сценарии проверены на основном Docker runtime.
 
 ![[Projects/Linux/Ocean/ocean-node-agent/docs/diagrams/podman-trial.mmd]]
 
