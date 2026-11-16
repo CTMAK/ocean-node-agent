@@ -1,6 +1,8 @@
 # Ocean Node Agent
 
 [Запись файлов при работающем агенте: протокол, проверки и включение](docs/workspace-write.md).
+На стенде 16.11.2026 включён `workspace.write/cas-v1`; проверено сохранение
+через публичный Backend и автосохранение Office при запущенном агенте.
 
 Локальный исполнитель сессий Ocean: управляет Docker, scoped FUSE mount,
 локальным native state и checkpoint через существующий Ocean ZFS client.
