@@ -16,7 +16,8 @@ from .runtime import Runtime
 from .service import Service
 from .storage import Storage
 
-MAX_BODY = 64 * 1024
+# A 16 MiB workspace file expands to ~22 MiB of Base64 plus its envelope.
+MAX_BODY = 24 * 1024 * 1024
 
 
 def common_name(certificate):

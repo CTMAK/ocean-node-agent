@@ -63,6 +63,40 @@ class WorkspaceWriteTest(unittest.TestCase):
         self.assertEqual(self.call('workspace.write', self.body())['error']['code'], 'GrantExpired')
         self.assertEqual(self.writes, [])
 
+    def test_http_transports_large_file_and_replay(self):
+        # Real HTTP handler/body transfer; TLS and Docker are separate VM checks.
+        import http.client
+        import json
+        import threading
+        from http.server import HTTPServer
+        from ocean_node_agent.server import handler_type
+        self.start_writer()
+        handler = handler_type(self.service, 'fixture')
+        class LocalHandler(handler):
+            def authorized(self):
+                pass
+        server = HTTPServer(('127.0.0.1', 0), LocalHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        connection = http.client.HTTPConnection(*server.server_address, timeout=5)
+        try:
+            request = self.request('workspace.write', {**self.body(),
+                'content': base64.b64encode(b'x' * 100_000).decode()})
+            replies = []
+            for _ in range(2):
+                connection.request('POST', '/v1/rpc', json.dumps(request), {'Content-Type':'application/json'})
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200)
+                replies.append(json.loads(response.read()))
+            self.assertEqual(replies[0], replies[1])
+            self.assertEqual(self.content, b'x' * 100_000)
+            self.assertEqual(self.writes, ['folder/file.txt'])
+        finally:
+            connection.close()
+            server.shutdown()
+            thread.join(timeout=5)
+            server.server_close()
+
 
 if __name__ == '__main__':
     unittest.main()
