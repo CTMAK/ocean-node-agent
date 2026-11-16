@@ -27,6 +27,7 @@ FIELDS = {
     'chat.send': {'turn_id', 'text', 'attachments'},
     'chat.control': {'action', 'data'},
     'chat.upload': {'id', 'filename', 'media_type', 'content'},
+    'workspace.write': {'path', 'content', 'expected_revision'},
 }
 
 
@@ -125,6 +126,25 @@ def envelope(request, node_id):
                 "InvalidTurn", 400)
     if operation == "session.finish":
         uuid_text(data["generation"])
+
+    if operation == 'workspace.write':
+        path = data['path']
+        require(isinstance(path, str) and 0 < len(path) <= 4096
+                and not any(c in path for c in '\x00\\:')
+                and not any(0xD800 <= ord(c) <= 0xDFFF for c in path)
+                and all(p not in {'', '.', '..', '.agents', '.zfs'}
+                        and not p.startswith('.ocean-tmp-') for p in path.split('/')),
+                'InvalidPath', 400)
+        revision = data['expected_revision']
+        require(revision is None or isinstance(revision, str)
+                and re.fullmatch('[a-f0-9]{64}', revision) is not None, 'InvalidRevision', 400)
+        require(isinstance(data['content'], str) and len(data['content']) <= 22369624,
+                'FileTooLarge', 400)
+        try:
+            content = base64.b64decode(data['content'], validate=True)
+        except (ValueError, binascii.Error):
+            require(False, 'InvalidContent', 400)
+        require(len(content) <= 16 * 1024 * 1024, 'FileTooLarge', 400)
 
     if operation == 'terminal.read':
         require(type(data['offset']) is int and 0 <= data['offset'] <= 2**63-1, 'InvalidTerminalOffset', 400)

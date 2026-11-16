@@ -1,5 +1,7 @@
 # Ocean Node Agent
 
+[Запись файлов при работающем агенте: протокол, проверки и включение](docs/workspace-write.md).
+
 Локальный исполнитель сессий Ocean: управляет Docker, scoped FUSE mount,
 локальным native state и checkpoint через существующий Ocean ZFS client.
 Backend вызывает mTLS API. Поддерживаются тестовый harness, технические PTY

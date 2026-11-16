@@ -92,6 +92,19 @@ class Storage:
         require(base64.b64decode(value["content"], validate=True)
                 == (text + "\n").encode(), "WorkspaceSaveUnconfirmed")
 
+    def write_workspace(self, record, root, data):
+        """CAS through the existing Node grant, without Backend storage authority."""
+        from .errors import AgentError
+        try:
+            return self.client(record, root).call('workspace.write',
+                grant_id=record['grant_id'], **data)
+        except Exception as error:
+            known = {'RevisionConflict', 'NotFound', 'NotDirectory', 'NotFile', 'InvalidPath',
+                     'Forbidden', 'QuotaExceeded', 'TooLarge', 'WriterPhase', 'GrantExpired',
+                     'StaleGrant', 'GrantUnavailable'}
+            code = getattr(error, 'code', '')
+            raise AgentError(code if code in known else 'WorkspaceWriteUnconfirmed') from None
+
     def mount(self, record, root, runtime):
         """Запустить существующий FUSE в cgroup службы и её namespace."""
         log = open(root / "fuse.log", "ab", buffering=0)

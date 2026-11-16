@@ -238,6 +238,7 @@ class Service:
             'chat.send': self.chat_send,
             'chat.control': self.chat_control,
             'chat.upload': self.chat_upload,
+            'workspace.write': self.workspace_write,
         }
         return handlers[operation](record, request)
 
@@ -259,6 +260,7 @@ class Service:
                         "terminal_agents": {key: value['version'] for key, value in
                             getattr(self.runtime, 'terminal_images', {}).items()},
                         "terminal_reconnect": True,
+                        "workspace_write": "cas-v1",
                         'chat_agents': {key: value['version'] for key, value in getattr(self.runtime, 'terminal_images', {}).items()},
                         'credential_profiles': profiles(self.registry.root),
                         "same_container_resume": False, "lease_update": True,
@@ -512,6 +514,16 @@ class Service:
         require(record.get('terminal_agent') and record['state'] in {'Running', 'Exited'}, 'TerminalUnavailable')
         require(time.monotonic() < self.deadlines.get(record['session_id'], 0)
                 and time.time() < record['expires_at'], 'GrantExpired')
+
+    def workspace_write(self, record, request):
+        require(record.get('terminal_agent') and record['state'] == 'Running', 'InvalidState')
+        self.guard(record)
+        require(self.runtime.mount_alive(self.root(record)), 'FuseLost')
+        result = self.storage.write_workspace(record, self.root(record), request['data'])
+        import re
+        require(isinstance(result.get('revision'), str)
+                and re.fullmatch('[a-f0-9]{64}', result['revision']), 'WorkspaceWriteUnconfirmed')
+        return {'revision': result['revision']}
 
     def terminal_input(self, record, request):
         self.terminal_guard(record)
